@@ -47,7 +47,7 @@ jobs:
       - run: npm run pack:win --workspace=@omnivpn/desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-installers
           path: |
@@ -87,7 +87,7 @@ jobs:
           cp "sing-box-${SING_BOX_VER}-darwin-amd64/sing-box" apps/desktop/resources/cores/sing-box
           chmod +x apps/desktop/resources/cores/sing-box
           npm run pack:mac:x64 --workspace=@omnivpn/desktop
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-installers
           path: |
@@ -124,7 +124,7 @@ jobs:
           mkdir -p server-dist
           tar -czf "server-dist/omnivpn-linux-daemon-${TAG}.tar.gz" -C apps/linux-daemon dist public deploy package.json
           tar -czf "server-dist/omnivpn-sync-server-${TAG}.tar.gz" -C sync-server dist Dockerfile package.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-installers
           path: |
@@ -174,7 +174,7 @@ jobs:
           gradle -p apps/android assembleRelease --no-daemon
           mkdir -p android-dist
           cp apps/android/app/build/outputs/apk/release/app-release.apk "android-dist/OmniVPN-${VER}-android.apk"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: android-apk
           path: |
