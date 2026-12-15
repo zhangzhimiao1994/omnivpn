@@ -71,6 +71,8 @@ class OmniJsBridge(
                 val config = payload.optString("config", "{}")
                 val mixedPort = payload.optInt("mixedPort", 7890)
                 val nodeName = payload.optString("nodeName", core)
+                val proxyMode = payload.optString("proxyMode", "rule")
+                val bypassChinaApps = payload.optBoolean("bypassChinaApps", true)
                 val perAppMode = payload.optString("perAppMode", "off")
                 val perAppList = arrayListOf<String>()
                 val arr = payload.optJSONArray("perAppList")
@@ -80,6 +82,14 @@ class OmniJsBridge(
                         if (pkg.isNotEmpty()) perAppList.add(pkg)
                     }
                 }
+                val chinaBypassList = arrayListOf<String>()
+                val cnArr = payload.optJSONArray("chinaBypassPackages")
+                if (cnArr != null) {
+                    for (i in 0 until cnArr.length()) {
+                        val pkg = cnArr.optString(i, "").trim()
+                        if (pkg.isNotEmpty()) chinaBypassList.add(pkg)
+                    }
+                }
                 val launch: () -> Unit = {
                     val intent = Intent(activity, OmniVpnService::class.java).apply {
                         action = OmniVpnService.ACTION_START
@@ -87,8 +97,11 @@ class OmniJsBridge(
                         putExtra(OmniVpnService.EXTRA_CONFIG, config)
                         putExtra(OmniVpnService.EXTRA_MIXED_PORT, mixedPort)
                         putExtra(OmniVpnService.EXTRA_NODE_NAME, nodeName)
+                        putExtra(OmniVpnService.EXTRA_PROXY_MODE, proxyMode)
+                        putExtra(OmniVpnService.EXTRA_BYPASS_CHINA_APPS, bypassChinaApps)
                         putExtra(OmniVpnService.EXTRA_PER_APP_MODE, perAppMode)
                         putStringArrayListExtra(OmniVpnService.EXTRA_PER_APP_LIST, perAppList)
+                        putStringArrayListExtra(OmniVpnService.EXTRA_CHINA_BYPASS_LIST, chinaBypassList)
                     }
                     activity.startForegroundService(intent)
                 }

@@ -108,6 +108,7 @@ export interface PlatformBridge {
   // AI 智能助手
   askAi(prompt: string): Promise<AiAssistantReply>;
   runDiagnostics(): Promise<AiAssistantReply>;
+  testAiConnection?(config?: AppSettings['ai']): Promise<{ ok: boolean; latencyMs: number; message: string }>;
 
   // 一键 VPS SSH 部署与自托管 VPN 服务器管理
   previewVpsScript(config: VpsDeployConfig): Promise<string>;

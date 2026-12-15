@@ -1,15 +1,25 @@
 /**
- * AI 智能助手：自然语言生成分流/去广告规则 + 全链路智能体检诊断
+ * AI 智能管家：支持 9 大模型 Key 配置、一键连通性测试、自然语言生成分流规则与可执行管理动作
  */
 import React, { useState } from 'react';
-import { Bot, Check, Send, Sparkles, Stethoscope } from 'lucide-react';
-import type { AiAssistantReply, AppSettings, AppStateSnapshot, RoutingRule } from '@omnivpn/core';
+import { Bot, Check, Eye, EyeOff, Play, RefreshCw, Send, Sparkles, Stethoscope } from 'lucide-react';
+import { AI_PROVIDER_PRESETS } from '@omnivpn/core';
+import type {
+  AiAssistantReply,
+  AiProviderMode,
+  AiSuggestedAction,
+  AppSettings,
+  AppStateSnapshot,
+  RoutingRule,
+} from '@omnivpn/core';
 
 interface Props {
   state: AppStateSnapshot;
   onAskAi: (prompt: string) => Promise<AiAssistantReply>;
   onRunDiagnostics: () => Promise<AiAssistantReply>;
   onApplyRules: (newRules: RoutingRule[]) => Promise<void>;
+  onExecuteActions?: (actions: AiSuggestedAction[], rules?: RoutingRule[]) => Promise<void>;
+  onTestAiConnection?: (cfg?: AppSettings['ai']) => Promise<{ ok: boolean; latencyMs: number; message: string }>;
   onSaveSettings: (settings: AppSettings) => void;
 }
 
@@ -21,8 +31,9 @@ interface ChatItem {
 }
 
 const QUICK_PROMPTS = [
+  '微信和国内软件卡顿，帮我自动优化分流并选最快节点',
   '让 ChatGPT 和 Claude 走美国节点，Netflix 走新加坡，公司内网 10.20.0.0/16 直连',
-  '屏蔽 doubleclick.net 和常见广告域名，Bilibili 与百度走直连',
+  '清理所有失效节点并重新批量测速',
   '帮我全面体检诊断当前网络、DNS 和内核状态',
 ];
 
@@ -31,16 +42,49 @@ export const AiAssistant: React.FC<Props> = ({
   onAskAi,
   onRunDiagnostics,
   onApplyRules,
+  onExecuteActions,
+  onTestAiConnection,
   onSaveSettings,
 }) => {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [showKey, setShowKey] = useState(false);
+  const [testingKey, setTestingKey] = useState(false);
+  const [keyTestMsg, setKeyTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [messages, setMessages] = useState<ChatItem[]>([
     {
       role: 'assistant',
-      text: '你好！我是 OmniVPN 智能路由助手。即使不配置外部 API Key，内置离线规则引擎也能直接听懂中文自然语言，帮你生成精准分流/去广告规则或一键诊断网络故障。',
+      text: '你好！我是 OmniVPN AI 智能管家。你可以在上方填入 DeepSeek / OpenAI / Gemini / Claude / 硅基流动 / 通义千问或本地 Ollama 的 API Key，直接让我帮你解决微信卡顿、切换最快节点、清理失效节点或编写分流规则；不填 Key 时内置离线引擎也能直接响应。',
     },
   ]);
+
+  const handleModeChange = (mode: AiProviderMode) => {
+    const preset = AI_PROVIDER_PRESETS.find((p) => p.id === mode);
+    onSaveSettings({
+      ...state.settings,
+      ai: {
+        ...state.settings.ai,
+        mode,
+        apiBaseUrl: preset ? preset.defaultBaseUrl : state.settings.ai.apiBaseUrl,
+        model: preset ? preset.defaultModel : state.settings.ai.model,
+      },
+    });
+    setKeyTestMsg(null);
+  };
+
+  const handleTestKey = async () => {
+    if (!onTestAiConnection) return;
+    setTestingKey(true);
+    setKeyTestMsg(null);
+    try {
+      const r = await onTestAiConnection(state.settings.ai);
+      setKeyTestMsg({ ok: r.ok, text: r.message });
+    } catch (e) {
+      setKeyTestMsg({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setTestingKey(false);
+    }
+  };
 
   const sendPrompt = async (text: string) => {
     if (!text.trim() || loading) return;
@@ -49,7 +93,13 @@ export const AiAssistant: React.FC<Props> = ({
     setLoading(true);
     try {
       const reply = await onAskAi(text);
-      setMessages((prev) => [...prev, { role: 'assistant', text: reply.message, reply }]);
+      const hasPlan = Boolean((reply.actions && reply.actions.length > 0) || (reply.suggestedRules && reply.suggestedRules.length > 0));
+      let autoApplied = false;
+      if (hasPlan && state.settings.ai.autoExecuteSafeActions && onExecuteActions) {
+        await onExecuteActions(reply.actions || [], reply.suggestedRules || []);
+        autoApplied = true;
+      }
+      setMessages((prev) => [...prev, { role: 'assistant', text: reply.message, reply, applied: autoApplied }]);
     } finally {
       setLoading(false);
     }
@@ -65,10 +115,16 @@ export const AiAssistant: React.FC<Props> = ({
     }
   };
 
-  const handleApply = async (idx: number, rules: RoutingRule[]) => {
-    await onApplyRules(rules);
+  const handleApplyPlan = async (idx: number, reply: AiAssistantReply) => {
+    if (onExecuteActions) {
+      await onExecuteActions(reply.actions || [], reply.suggestedRules || []);
+    } else if (reply.suggestedRules?.length) {
+      await onApplyRules(reply.suggestedRules);
+    }
     setMessages((prev) => prev.map((m, i) => (i === idx ? { ...m, applied: true } : m)));
   };
+
+  const currentPreset = AI_PROVIDER_PRESETS.find((p) => p.id === state.settings.ai.mode);
 
   return (
     <div className="space-y-5">
@@ -76,10 +132,10 @@ export const AiAssistant: React.FC<Props> = ({
         <div>
           <h1 className="text-xl font-bold flex items-center gap-2">
             <Sparkles className="w-5 h-5 text-cyan-400" />
-            AI 智能路由与故障诊断助手
+            AI 智能管家与路由助手
           </h1>
           <p className="text-xs text-slate-400">
-            支持内置零延迟离线中文引擎，也支持接入 OpenAI / DeepSeek / Gemini / 本地 Ollama
+            接入 DeepSeek / OpenAI / Gemini / Claude / 硅基流动 / 通义千问 / Ollama，直接代管节点、分流与故障修复
           </p>
         </div>
         <button
@@ -92,67 +148,110 @@ export const AiAssistant: React.FC<Props> = ({
         </button>
       </div>
 
-      {/* 模型模式快速切换 */}
-      <div className="glass-card p-4 grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
-        <label className="space-y-1">
-          <span className="text-slate-400">AI 引擎模式</span>
-          <select
-            value={state.settings.ai.mode}
-            onChange={(e) =>
-              onSaveSettings({
-                ...state.settings,
-                ai: { ...state.settings.ai, mode: e.target.value as AppSettings['ai']['mode'] },
-              })
-            }
-            className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5"
-          >
-            <option value="offline">内置离线中文引擎（免 Key）</option>
-            <option value="openai">OpenAI / DeepSeek 兼容</option>
-            <option value="gemini">Google Gemini API</option>
-            <option value="ollama">本地 Ollama</option>
-          </select>
-        </label>
-        <label className="space-y-1">
-          <span className="text-slate-400">API 地址</span>
-          <input
-            value={state.settings.ai.apiBaseUrl}
-            onChange={(e) =>
-              onSaveSettings({
-                ...state.settings,
-                ai: { ...state.settings.ai, apiBaseUrl: e.target.value },
-              })
-            }
-            className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5"
-          />
-        </label>
-        <label className="space-y-1">
-          <span className="text-slate-400">模型名称</span>
-          <input
-            value={state.settings.ai.model}
-            onChange={(e) =>
-              onSaveSettings({
-                ...state.settings,
-                ai: { ...state.settings.ai, model: e.target.value },
-              })
-            }
-            className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5"
-          />
-        </label>
-        <label className="space-y-1">
-          <span className="text-slate-400">API Key（离线模式无需填写）</span>
-          <input
-            type="password"
-            value={state.settings.ai.apiKey || ''}
-            onChange={(e) =>
-              onSaveSettings({
-                ...state.settings,
-                ai: { ...state.settings.ai, apiKey: e.target.value },
-              })
-            }
-            placeholder="sk-..."
-            className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5"
-          />
-        </label>
+      {/* AI 模型与 API Key 快捷配置 */}
+      <div className="glass-card p-4 space-y-3 text-xs">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <label className="space-y-1">
+            <span className="text-slate-400">AI 提供商（切换自动填地址）</span>
+            <select
+              value={state.settings.ai.mode}
+              onChange={(e) => handleModeChange(e.target.value as AiProviderMode)}
+              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-2"
+            >
+              {AI_PROVIDER_PRESETS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="space-y-1">
+            <span className="text-slate-400">API 地址</span>
+            <input
+              value={state.settings.ai.apiBaseUrl}
+              onChange={(e) =>
+                onSaveSettings({
+                  ...state.settings,
+                  ai: { ...state.settings.ai, apiBaseUrl: e.target.value },
+                })
+              }
+              placeholder={currentPreset?.defaultBaseUrl || 'https://api.deepseek.com/v1'}
+              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-2 font-mono"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-slate-400">模型名称</span>
+            <input
+              value={state.settings.ai.model}
+              onChange={(e) =>
+                onSaveSettings({
+                  ...state.settings,
+                  ai: { ...state.settings.ai, model: e.target.value },
+                })
+              }
+              placeholder={currentPreset?.defaultModel || 'deepseek-chat'}
+              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-2 font-mono"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-slate-400">API Key</span>
+            <div className="relative">
+              <input
+                type={showKey ? 'text' : 'password'}
+                value={state.settings.ai.apiKey || ''}
+                onChange={(e) =>
+                  onSaveSettings({
+                    ...state.settings,
+                    ai: { ...state.settings.ai, apiKey: e.target.value },
+                  })
+                }
+                placeholder={currentPreset?.placeholderKey || 'sk-...'}
+                className="w-full bg-slate-950 border border-slate-800 rounded-lg pl-2.5 pr-8 py-2 font-mono"
+              />
+              <button
+                type="button"
+                onClick={() => setShowKey((v) => !v)}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+              >
+                {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/70">
+          <label className="flex items-center gap-2 cursor-pointer text-slate-300">
+            <input
+              type="checkbox"
+              checked={Boolean(state.settings.ai.autoExecuteSafeActions)}
+              onChange={(e) =>
+                onSaveSettings({
+                  ...state.settings,
+                  ai: { ...state.settings.ai, autoExecuteSafeActions: e.target.checked },
+                })
+              }
+              className="accent-cyan-400"
+            />
+            <span>AI 回复后自动执行建议的管理操作与分流规则</span>
+          </label>
+          <div className="flex items-center gap-2">
+            {keyTestMsg && (
+              <span className={keyTestMsg.ok ? 'text-emerald-300' : 'text-rose-300'}>
+                {keyTestMsg.text}
+              </span>
+            )}
+            {onTestAiConnection && (
+              <button
+                disabled={testingKey}
+                onClick={handleTestKey}
+                className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 px-3 py-1.5 rounded-lg"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${testingKey ? 'animate-spin' : ''}`} />
+                {testingKey ? '验证中...' : '测试 API Key'}
+              </button>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* 快捷提示词 */}
@@ -171,70 +270,96 @@ export const AiAssistant: React.FC<Props> = ({
       {/* 对话区 */}
       <div className="glass-card p-5 space-y-4">
         <div className="space-y-4 max-h-[380px] overflow-y-auto pr-1">
-          {messages.map((m, idx) => (
-            <div key={idx} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-              <div
-                className={`max-w-[85%] rounded-2xl p-3.5 text-xs space-y-2.5 ${
-                  m.role === 'user'
-                    ? 'bg-cyan-500 text-slate-950 font-medium'
-                    : 'bg-slate-950/90 border border-slate-800 text-slate-200'
-                }`}
-              >
-                {m.role === 'assistant' && (
-                  <div className="flex items-center gap-1.5 text-[11px] text-cyan-400 font-semibold">
-                    <Bot className="w-3.5 h-3.5" />
-                    OmniVPN AI 助手
-                  </div>
-                )}
-                <div className="whitespace-pre-wrap leading-relaxed">{m.text}</div>
-
-                {/* AI 生成的规则预览与一键应用 */}
-                {m.reply?.suggestedRules && m.reply.suggestedRules.length > 0 && (
-                  <div className="bg-slate-900 border border-slate-800 rounded-xl p-3 space-y-2">
-                    <div className="text-[11px] font-semibold text-cyan-300">
-                      待应用规则（{m.reply.suggestedRules.length} 条）：
+          {messages.map((m, idx) => {
+            const hasActions = Boolean(m.reply?.actions && m.reply.actions.length > 0);
+            const hasRules = Boolean(m.reply?.suggestedRules && m.reply.suggestedRules.length > 0);
+            return (
+              <div key={idx} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                <div
+                  className={`max-w-[85%] rounded-2xl p-3.5 text-xs space-y-2.5 ${
+                    m.role === 'user'
+                      ? 'bg-cyan-500 text-slate-950 font-medium'
+                      : 'bg-slate-950/90 border border-slate-800 text-slate-200'
+                  }`}
+                >
+                  {m.role === 'assistant' && (
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-cyan-400 font-semibold">
+                      <span className="flex items-center gap-1.5">
+                        <Bot className="w-3.5 h-3.5" />
+                        OmniVPN AI 管家
+                      </span>
+                      {m.reply?.providerUsed && (
+                        <span className="text-[10px] font-normal text-slate-400">{m.reply.providerUsed}</span>
+                      )}
                     </div>
-                    <div className="space-y-1 max-h-36 overflow-y-auto">
-                      {m.reply.suggestedRules.map((r) => (
-                        <div key={r.id} className="font-mono text-[11px] text-slate-300">
-                          {r.type}, {r.value}, <span className="text-emerald-300">{r.target}</span>
+                  )}
+                  <div className="whitespace-pre-wrap leading-relaxed">{m.text}</div>
+
+                  {/* AI 可执行管理动作 + 分流规则预览与一键执行 */}
+                  {(hasActions || hasRules) && m.reply && (
+                    <div className="bg-slate-900 border border-slate-800 rounded-xl p-3 space-y-2.5">
+                      {hasActions && (
+                        <div className="space-y-1">
+                          <div className="text-[11px] font-semibold text-emerald-300">
+                            待执行管理操作（{m.reply.actions!.length} 项）：
+                          </div>
+                          {m.reply.actions!.map((a, i) => (
+                            <div key={i} className="flex items-center gap-1.5 text-[11px] text-slate-200">
+                              <Play className="w-3 h-3 text-emerald-400 shrink-0" />
+                              <span>{a.label}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {hasRules && (
+                        <div className="space-y-1">
+                          <div className="text-[11px] font-semibold text-cyan-300">
+                            待应用分流规则（{m.reply.suggestedRules!.length} 条）：
+                          </div>
+                          <div className="space-y-1 max-h-32 overflow-y-auto">
+                            {m.reply.suggestedRules!.map((r) => (
+                              <div key={r.id} className="font-mono text-[11px] text-slate-300">
+                                {r.type}, {r.value}, <span className="text-emerald-300">{r.target}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      <button
+                        disabled={m.applied}
+                        onClick={() => handleApplyPlan(idx, m.reply!)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-cyan-500 hover:bg-cyan-400 disabled:bg-emerald-600 text-slate-950"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        {m.applied ? '已执行 AI 管理方案' : '一键执行 AI 管理方案'}
+                      </button>
+                    </div>
+                  )}
+
+                  {/* 诊断卡片 */}
+                  {m.reply?.diagnostics && m.reply.diagnostics.length > 0 && (
+                    <div className="space-y-1.5">
+                      {m.reply.diagnostics.map((d, i) => (
+                        <div
+                          key={i}
+                          className={`p-2.5 rounded-xl border text-[11px] ${
+                            d.level === 'error'
+                              ? 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+                              : d.level === 'warn'
+                                ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                                : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                          }`}
+                        >
+                          <div className="font-semibold">{d.title}</div>
+                          <div className="opacity-85 mt-0.5">{d.detail}</div>
                         </div>
                       ))}
                     </div>
-                    <button
-                      disabled={m.applied}
-                      onClick={() => handleApply(idx, m.reply!.suggestedRules!)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-cyan-500 disabled:bg-emerald-600 text-slate-950"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      {m.applied ? '已应用到分流规则' : '一键应用到分流规则'}
-                    </button>
-                  </div>
-                )}
-
-                {/* 诊断卡片 */}
-                {m.reply?.diagnostics && m.reply.diagnostics.length > 0 && (
-                  <div className="space-y-1.5">
-                    {m.reply.diagnostics.map((d, i) => (
-                      <div
-                        key={i}
-                        className={`p-2.5 rounded-xl border text-[11px] ${
-                          d.level === 'error'
-                            ? 'bg-rose-500/10 border-rose-500/30 text-rose-200'
-                            : d.level === 'warn'
-                              ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
-                              : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
-                        }`}
-                      >
-                        <div className="font-semibold">{d.title}</div>
-                        <div className="opacity-85 mt-0.5">{d.detail}</div>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         <div className="flex gap-2 pt-2 border-t border-slate-800">
@@ -242,7 +367,7 @@ export const AiAssistant: React.FC<Props> = ({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && sendPrompt(input)}
-            placeholder="输入自然语言分流需求或网络问题，按回车发送..."
+            placeholder="告诉 AI 管家你的需求，例如：微信卡顿帮我优化、切换最快节点..."
             className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs focus:outline-none focus:border-cyan-500"
           />
           <button

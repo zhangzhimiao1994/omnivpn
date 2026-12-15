@@ -21,7 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { decodeSyncPairingUri } from '@omnivpn/core';
-import type { AppStateSnapshot, AppUpdateInfo, UpdateDownloadProgress } from '@omnivpn/core';
+import type { AiSuggestedAction, AppStateSnapshot, AppUpdateInfo, RoutingRule, UpdateDownloadProgress } from '@omnivpn/core';
 import { getBridge, getInitialStateSync } from './bridge/client';
 import { NotificationCenter, type AppNotification } from './components/NotificationCenter';
 import type { TrafficPoint } from './components/TrafficChart';
@@ -459,9 +459,14 @@ export const App: React.FC = () => {
                 setBusy(false);
               }
             }}
-            onModeChange={async (mode) => { await bridge.setProxyMode(mode); await refreshState(); }}
+            onModeChange={async (mode) => { await bridge.setProxyMode(mode); await refreshState(); showToast(`已切换为${mode === 'rule' ? '智能分流' : mode === 'global' ? '全局代理' : '全直连'}模式`); }}
             onToggleSystemProxy={async (v) => { await bridge.toggleSystemProxy(v); await refreshState(); showToast(v ? '已开启系统代理' : '已关闭系统代理'); }}
             onToggleTun={async (v) => { await bridge.toggleTunMode(v); await refreshState(); showToast(v ? '已启用 TUN 虚拟网卡模式' : '已关闭 TUN 模式'); }}
+            onToggleBypassChinaApps={async (v) => {
+              await bridge.saveSettings({ ...state.settings, bypassChinaApps: v });
+              await refreshState();
+              showToast(v ? '已开启微信/国内主流 App 内核级直连绕过' : '已关闭国内 App 自动绕过');
+            }}
             onSyncPull={async () => {
               try {
                 const res = await bridge.syncPull();
@@ -645,6 +650,48 @@ export const App: React.FC = () => {
             onAskAi={(p) => bridge.askAi(p)}
             onRunDiagnostics={() => bridge.runDiagnostics()}
             onApplyRules={async (newRules) => { await bridge.saveRules([...newRules, ...state.rules]); await refreshState(); showToast(`已应用 ${newRules.length} 条 AI 规则`); }}
+            onExecuteActions={async (actions: AiSuggestedAction[], newRules?: RoutingRule[]) => {
+              const doneLabels: string[] = [];
+              if (newRules && newRules.length > 0) {
+                await bridge.saveRules([...newRules, ...state.rules]);
+                doneLabels.push(`新增 ${newRules.length} 条分流规则`);
+              }
+              let needReconnect = false;
+              for (const act of actions) {
+                if (act.type === 'set_proxy_mode' && act.proxyMode) {
+                  await bridge.setProxyMode(act.proxyMode);
+                  doneLabels.push(act.label);
+                } else if (act.type === 'toggle_bypass_china_apps') {
+                  const cur = await bridge.getState();
+                  await bridge.saveSettings({ ...cur.settings, bypassChinaApps: act.enabled ?? true });
+                  doneLabels.push(act.label);
+                } else if (act.type === 'switch_node' && act.nodeId) {
+                  await bridge.selectNode(act.nodeId);
+                  doneLabels.push(act.label);
+                } else if (act.type === 'clean_dead_nodes') {
+                  const n = await bridge.cleanDeadNodes();
+                  doneLabels.push(`已清理 ${n} 个失效节点`);
+                } else if (act.type === 'run_speedtest') {
+                  await bridge.testAllNodes();
+                  doneLabels.push('已完成全节点延迟测速');
+                } else if (act.type === 'reconnect') {
+                  needReconnect = true;
+                }
+              }
+              if (needReconnect) {
+                const cur = await bridge.getState();
+                if (cur.status.connected) {
+                  await bridge.connect();
+                  doneLabels.push('已重载代理隧道');
+                }
+              }
+              await refreshState();
+              showToast(`AI 管家已执行：${doneLabels.join('；') || '方案已生效'}`);
+            }}
+            onTestAiConnection={async (cfg) => {
+              if (bridge.testAiConnection) return bridge.testAiConnection(cfg);
+              return { ok: false, latencyMs: -1, message: '当前端暂不支持测试连接' };
+            }}
             onSaveSettings={async (s) => { await bridge.saveSettings(s); await refreshState(); }}
           />
         )}
@@ -723,6 +770,11 @@ export const App: React.FC = () => {
               setUpdateProgress(null);
               showToast('已取消下载');
             }}
+            onTestAiConnection={async (cfg) => {
+              if (bridge.testAiConnection) return bridge.testAiConnection(cfg);
+              return { ok: false, latencyMs: -1, message: '当前端暂不支持测试连接' };
+            }}
+            onNavigate={setTab}
           />
         )}
       </main>

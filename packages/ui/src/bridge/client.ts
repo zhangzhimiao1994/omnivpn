@@ -6,6 +6,7 @@
 import {
   APP_VERSION,
   BUILTIN_SCENARIOS,
+  CHINA_BYPASS_ANDROID_PACKAGES,
   DEFAULT_SUBSTORE_PIPELINE,
   EXTERNAL_TEST_TARGETS,
   askAiAssistant,
@@ -27,6 +28,7 @@ import {
   runSmartDiagnostics,
   runSubStorePipeline,
   runUnlockProbeSuite,
+  testAiProviderConnection,
 } from '@omnivpn/core';
 import type {
   ActiveConnection,
@@ -448,6 +450,9 @@ function createLocalCoreBridge(): PlatformBridge {
         config: bundle.configContent,
         mixedPort: state.settings.mixedPort || 7890,
         nodeName: chosenNode?.name || bundle.primaryCore,
+        proxyMode: state.settings.proxyMode,
+        bypassChinaApps: state.settings.bypassChinaApps ?? true,
+        chinaBypassPackages: CHINA_BYPASS_ANDROID_PACKAGES,
         perAppMode: state.settings.perAppMode,
         perAppList: state.settings.perAppList,
       });
@@ -477,6 +482,7 @@ function createLocalCoreBridge(): PlatformBridge {
       state.settings.proxyMode = mode;
       state.status.proxyMode = mode;
       persist();
+      if (state.status.connected) return bridge.connect();
       return structuredClone(state.status);
     },
     toggleSystemProxy: async (enabled) => {
@@ -787,7 +793,22 @@ function createLocalCoreBridge(): PlatformBridge {
     saveRewrites: async (rewrites) => { state.rewrites = rewrites; persist(); },
     saveChains: async (chains) => { state.chains = chains; persist(); },
     saveOverrideScripts: async (scripts) => { state.overrideScripts = scripts; persist(); },
-    saveSettings: async (settings) => { state.settings = settings; persist(); return structuredClone(settings); },
+    saveSettings: async (settings) => {
+      const prev = state.settings;
+      const needReconnect =
+        state.status.connected &&
+        (prev.bypassChinaApps !== settings.bypassChinaApps ||
+          prev.perAppMode !== settings.perAppMode ||
+          JSON.stringify(prev.perAppList) !== JSON.stringify(settings.perAppList) ||
+          prev.proxyMode !== settings.proxyMode);
+      state.settings = settings;
+      state.status.proxyMode = settings.proxyMode;
+      persist();
+      if (needReconnect) {
+        await bridge.connect();
+      }
+      return structuredClone(settings);
+    },
     testNodeSpeed: async (nodeId) => {
       const node = state.nodes.find((n) => n.id === nodeId);
       if (!node) return -1;
@@ -1005,24 +1026,101 @@ function createLocalCoreBridge(): PlatformBridge {
       window.addEventListener('omni-core-log', handler);
       return () => window.removeEventListener('omni-core-log', handler);
     },
-    askAi: async (prompt) =>
-      askAiAssistant({
+    askAi: async (prompt) => {
+      const recent = await bridge.getRecentLogs();
+      const httpClient = window.omniAndroidBridge
+        ? async (
+            url: string,
+            opts: { method: string; headers: Record<string, string>; body: string; useProxy?: boolean },
+          ) => {
+            const firstProxy = Boolean(opts.useProxy && state.status.connected);
+            let r = await androidAsyncInvoke<{ ok?: boolean; status?: number; text?: string; error?: string }>(
+              'httpRequestAsync',
+              {
+                url,
+                method: opts.method,
+                headers: opts.headers,
+                body: opts.body,
+                connectTimeoutMs: 12000,
+                useLocalProxy: firstProxy,
+              },
+              22000,
+            );
+            if (!r.ok && state.status.connected) {
+              r = await androidAsyncInvoke<{ ok?: boolean; status?: number; text?: string; error?: string }>(
+                'httpRequestAsync',
+                {
+                  url,
+                  method: opts.method,
+                  headers: opts.headers,
+                  body: opts.body,
+                  connectTimeoutMs: 12000,
+                  useLocalProxy: !firstProxy,
+                },
+                22000,
+              );
+            }
+            return { ok: Boolean(r.ok), status: r.status || 0, text: r.text || '' };
+          }
+        : undefined;
+      return askAiAssistant({
         prompt,
         config: state.settings.ai,
         nodes: state.nodes,
         status: state.status,
         settings: state.settings,
         cores: state.cores,
-        recentLogs: logs,
-      }),
+        recentLogs: recent,
+        httpClient,
+      });
+    },
     runDiagnostics: async () =>
       runSmartDiagnostics({
         status: state.status,
         settings: state.settings,
         nodes: state.nodes,
         cores: state.cores,
-        recentLogs: logs,
+        recentLogs: await bridge.getRecentLogs(),
       }),
+    testAiConnection: async (cfg) => {
+      const targetCfg = cfg || state.settings.ai;
+      const httpClient = window.omniAndroidBridge
+        ? async (
+            url: string,
+            opts: { method: string; headers: Record<string, string>; body: string; useProxy?: boolean },
+          ) => {
+            const firstProxy = Boolean(opts.useProxy && state.status.connected);
+            let r = await androidAsyncInvoke<{ ok?: boolean; status?: number; text?: string; error?: string }>(
+              'httpRequestAsync',
+              {
+                url,
+                method: opts.method,
+                headers: opts.headers,
+                body: opts.body,
+                connectTimeoutMs: 10000,
+                useLocalProxy: firstProxy,
+              },
+              15000,
+            );
+            if (!r.ok && state.status.connected) {
+              r = await androidAsyncInvoke<{ ok?: boolean; status?: number; text?: string; error?: string }>(
+                'httpRequestAsync',
+                {
+                  url,
+                  method: opts.method,
+                  headers: opts.headers,
+                  body: opts.body,
+                  connectTimeoutMs: 10000,
+                  useLocalProxy: !firstProxy,
+                },
+                15000,
+              );
+            }
+            return { ok: Boolean(r.ok), status: r.status || 0, text: r.text || '' };
+          }
+        : undefined;
+      return testAiProviderConnection(targetCfg, httpClient);
+    },
     previewVpsScript: async (config) => generateVpsDeployScript(config),
     deployVps: async (config) => ({
       ok: false,

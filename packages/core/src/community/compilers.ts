@@ -14,6 +14,10 @@ import type {
   ScenarioProfile,
   UnifiedNode,
 } from '../types/index.js';
+import {
+  CHINA_DIRECT_DOMAIN_SUFFIXES,
+  CHINA_DIRECT_IP_CIDRS,
+} from '../smart/scenarios.js';
 
 export function isPluginProtocol(protocol: UnifiedNode['protocol']): boolean {
   return protocol === 'naive' || protocol === 'juicity' || protocol === 'mieru';
@@ -118,6 +122,7 @@ export function compileSingBoxConfig(params: {
           { type: 'udp', tag: 'remote-dns', server: '8.8.8.8', detour: 'PROXY' },
           { type: 'udp', tag: 'local-dns', server: '223.5.5.5' },
         ],
+        rules: [{ domain_suffix: CHINA_DIRECT_DOMAIN_SUFFIXES, server: 'local-dns' }],
         final: 'remote-dns',
       },
       inbounds: [
@@ -130,7 +135,17 @@ export function compileSingBoxConfig(params: {
       ],
       outbounds,
       route: {
-        rules: [{ protocol: 'dns', action: 'hijack-dns' }, { ip_is_private: true, outbound: 'direct' }],
+        rules: [
+          { action: 'sniff' },
+          { protocol: 'dns', action: 'hijack-dns' },
+          { ip_is_private: true, outbound: 'direct' },
+          ...(settings.proxyMode === 'rule'
+            ? [
+                { domain_suffix: CHINA_DIRECT_DOMAIN_SUFFIXES, outbound: 'direct' },
+                { ip_cidr: CHINA_DIRECT_IP_CIDRS, outbound: 'direct' },
+              ]
+            : []),
+        ],
         final: settings.proxyMode === 'direct' ? 'direct' : 'PROXY',
         default_domain_resolver: 'local-dns',
       },

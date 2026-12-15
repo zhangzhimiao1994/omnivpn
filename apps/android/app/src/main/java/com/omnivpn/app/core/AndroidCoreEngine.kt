@@ -391,9 +391,13 @@ object AndroidCoreEngine {
                 .put(JSONObject().put("type", "udp").put("tag", "local-dns").put("server", "223.5.5.5"))
             val domesticSuffixes = JSONArray(
                 listOf(
-                    "cn", "baidu.com", "qq.com", "weixin.qq.com", "taobao.com", "tmall.com",
-                    "jd.com", "bilibili.com", "zhihu.com", "douyin.com", "alipay.com",
-                    "163.com", "vivo.com.cn", "mi.com", "miui.com", "huawei.com",
+                    "cn", "baidu.com", "qq.com", "weixin.qq.com", "wechat.com", "tenpay.com",
+                    "qpic.cn", "qlogo.cn", "gtimg.com", "tencent.com", "myqcloud.com",
+                    "servicewechat.com", "weixinbridge.com", "taobao.com", "tmall.com", "alicdn.com",
+                    "jd.com", "bilibili.com", "hdslb.com", "zhihu.com", "douyin.com", "bytedance.com",
+                    "snssdk.com", "xiaohongshu.com", "meituan.com", "pinduoduo.com", "weibo.com",
+                    "alipay.com", "amap.com", "163.com", "dingtalk.com", "feishu.cn",
+                    "vivo.com", "vivo.com.cn", "mi.com", "miui.com", "huawei.com", "oppo.com",
                 ),
             )
             val dnsRules = JSONArray().put(
@@ -401,6 +405,14 @@ object AndroidCoreEngine {
                     .put("domain_suffix", domesticSuffixes)
                     .put("server", "local-dns"),
             )
+            val ruleSets = route.optJSONArray("rule_set")
+            if (ruleSets != null && ruleSets.length() > 0) {
+                dnsRules.put(
+                    JSONObject()
+                        .put("rule_set", JSONArray().put("geosite-cn"))
+                        .put("server", "local-dns"),
+                )
+            }
             val dns = JSONObject()
                 .put("strategy", "prefer_ipv4")
                 .put("servers", dnsServers)

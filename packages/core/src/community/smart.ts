@@ -2,6 +2,7 @@
  * OmniVPN Community Edition 智能调度基础实现（完整多维打分、自动故障切换、链式防环与离线 AI 规则位于官方 Pro 核心）
  */
 import type {
+  AiAssistantConfig,
   AiAssistantReply,
   AppSettings,
   ChainProxyConfig,
@@ -12,6 +13,17 @@ import type {
   ScenarioProfile,
   UnifiedNode,
 } from '../types/index.js';
+import { AI_PROVIDER_PRESETS } from '../smart/scenarios.js';
+
+export type AiHttpClient = (
+  url: string,
+  opts: {
+    method: string;
+    headers: Record<string, string>;
+    body: string;
+    useProxy?: boolean;
+  },
+) => Promise<{ ok: boolean; status: number; text: string }>;
 
 export function scoreNode(node: UnifiedNode): number {
   const lat = node.metrics?.latencyMs;
@@ -91,14 +103,66 @@ export function runSmartDiagnostics(params: {
   };
 }
 
+export async function testAiProviderConnection(
+  config: AiAssistantConfig,
+  httpClient?: AiHttpClient,
+): Promise<{ ok: boolean; latencyMs: number; message: string }> {
+  if (config.mode === 'offline') {
+    return { ok: true, latencyMs: 1, message: '社区版离线状态就绪' };
+  }
+  const preset = AI_PROVIDER_PRESETS.find((p) => p.id === config.mode);
+  if (preset?.needsKey && !config.apiKey?.trim()) {
+    return { ok: false, latencyMs: -1, message: '请先填写 API Key' };
+  }
+  const baseUrl = (config.apiBaseUrl || preset?.defaultBaseUrl || '').replace(/\/$/, '');
+  const model = (config.model || preset?.defaultModel || 'gpt-4o-mini').trim();
+  const apiKey = (config.apiKey || '').trim();
+  const endpoint =
+    config.mode === 'gemini'
+      ? `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`
+      : config.mode === 'claude'
+        ? `${baseUrl}/messages`
+        : `${baseUrl}/chat/completions`;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (config.mode === 'claude') {
+    headers['x-api-key'] = apiKey;
+    headers['anthropic-version'] = '2023-06-01';
+  } else if (config.mode !== 'gemini' && apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+  const body =
+    config.mode === 'gemini'
+      ? JSON.stringify({ contents: [{ parts: [{ text: 'ping' }] }] })
+      : config.mode === 'claude'
+        ? JSON.stringify({ model, max_tokens: 16, messages: [{ role: 'user', content: 'ping' }] })
+        : JSON.stringify({ model, messages: [{ role: 'user', content: 'ping' }], max_tokens: 16 });
+  const t0 = Date.now();
+  try {
+    const r = httpClient
+      ? await httpClient(endpoint, { method: 'POST', headers, body, useProxy: Boolean(preset?.needsProxy) })
+      : await fetch(endpoint, { method: 'POST', headers, body }).then(async (resp) => ({
+          ok: resp.ok,
+          status: resp.status,
+          text: await resp.text(),
+        }));
+    const ms = Math.max(1, Date.now() - t0);
+    return r.ok
+      ? { ok: true, latencyMs: ms, message: `连接成功（${ms} ms）· ${model}` }
+      : { ok: false, latencyMs: -1, message: `连接失败：HTTP ${r.status}` };
+  } catch (e) {
+    return { ok: false, latencyMs: -1, message: `连接失败：${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
 export async function askAiAssistant(params: {
   prompt: string;
-  config?: unknown;
+  config?: AiAssistantConfig;
   status?: unknown;
   settings: AppSettings;
   nodes: UnifiedNode[];
   cores: CoreBinaryInfo[];
   recentLogs: string[];
+  httpClient?: AiHttpClient;
 }): Promise<AiAssistantReply> {
   return runSmartDiagnostics(params);
 }

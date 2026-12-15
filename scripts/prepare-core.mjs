@@ -43,6 +43,7 @@ function rewriteProImports(code) {
   return code
     .replace(/from\s+(['"])\.\.\/types\/index\.js\1/g, "from '../../types/index.js'")
     .replace(/from\s+(['"])\.\.\/override\/index\.js\1/g, "from '../../override/index.js'")
+    .replace(/from\s+(['"])\.\.\/smart\/scenarios\.js\1/g, "from '../../smart/scenarios.js'")
     .replace(/from\s+(['"])\.\.\/utils\.js\1/g, "from '../../utils.js'");
 }
 

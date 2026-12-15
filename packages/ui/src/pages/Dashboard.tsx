@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   BatteryCharging,
   Bell,
+  Bot,
   Cloud,
   Cpu,
   Gauge,
@@ -32,6 +33,7 @@ interface Props {
   onModeChange: (mode: AppStateSnapshot['settings']['proxyMode']) => void;
   onToggleSystemProxy: (v: boolean) => void;
   onToggleTun: (v: boolean) => void;
+  onToggleBypassChinaApps?: (v: boolean) => void;
   onSyncPull: () => void;
   onRunBenchmark: () => Promise<ExternalBenchmarkResult>;
   onNavigate: (tab: string) => void;
@@ -46,6 +48,7 @@ export const Dashboard: React.FC<Props> = ({
   onModeChange,
   onToggleSystemProxy,
   onToggleTun,
+  onToggleBypassChinaApps,
   onSyncPull,
   onRunBenchmark,
   onNavigate,
@@ -256,8 +259,30 @@ export const Dashboard: React.FC<Props> = ({
                   <Bell className="w-3.5 h-3.5" />
                   {notifEnabled ? '通知栏常驻：已开' : '开启通知栏常驻卡片'}
                 </button>
+                <button
+                  onClick={() => onToggleBypassChinaApps?.(!(settings.bypassChinaApps ?? true))}
+                  className={`flex items-center gap-1.5 text-xs px-3 py-2 rounded-xl border transition ${
+                    (settings.bypassChinaApps ?? true)
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                      : 'bg-slate-950/60 border-slate-800 text-slate-400'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  {(settings.bypassChinaApps ?? true) ? '微信/国内直连：已开' : '微信/国内直连：已关'}
+                </button>
               </>
             )}
+            <button
+              onClick={() => onNavigate('ai')}
+              className={`flex items-center gap-1.5 text-xs px-3 py-2 rounded-xl border transition ${
+                settings.ai?.apiKey?.trim()
+                  ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300'
+                  : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
+              }`}
+            >
+              <Bot className="w-3.5 h-3.5 text-cyan-400" />
+              {settings.ai?.apiKey?.trim() ? `AI 管家 · ${settings.ai.mode}` : 'AI 管家 · 配 Key'}
+            </button>
             <button
               onClick={onSyncPull}
               className="flex items-center gap-1.5 text-xs bg-slate-800 hover:bg-slate-700 px-3 py-2 rounded-xl transition"

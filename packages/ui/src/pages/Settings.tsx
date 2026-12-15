@@ -2,9 +2,9 @@
  * 全功能高级设置中心（6 大分组：端口接入 / TUN 路由 / DNS 与 Hosts / 协议增强抗封锁 / Geo 规则库与测速 / 隐私外观与备份）
  */
 import React, { useRef, useState } from 'react';
-import { Copy, Download, Plus, RefreshCw, Settings as SettingsIcon, Trash2, Upload } from 'lucide-react';
-import { APP_VERSION } from '@omnivpn/core';
-import type { AppSettings, AppUpdateInfo, UpdateDownloadProgress } from '@omnivpn/core';
+import { Bot, Copy, Download, Eye, EyeOff, Plus, RefreshCw, Settings as SettingsIcon, Trash2, Upload } from 'lucide-react';
+import { AI_PROVIDER_PRESETS, APP_VERSION } from '@omnivpn/core';
+import type { AiProviderMode, AppSettings, AppUpdateInfo, UpdateDownloadProgress } from '@omnivpn/core';
 import { formatBytes } from '../bridge/client';
 
 interface Props {
@@ -20,6 +20,8 @@ interface Props {
   onCheckUpdate: () => Promise<void>;
   onInstallUpdate: (info: AppUpdateInfo) => Promise<void>;
   onCancelUpdate?: () => Promise<void>;
+  onTestAiConnection?: (cfg?: AppSettings['ai']) => Promise<{ ok: boolean; latencyMs: number; message: string }>;
+  onNavigate?: (tab: string) => void;
 }
 
 export const Settings: React.FC<Props> = ({
@@ -35,11 +37,44 @@ export const Settings: React.FC<Props> = ({
   onCheckUpdate,
   onInstallUpdate,
   onCancelUpdate,
+  onTestAiConnection,
+  onNavigate,
 }) => {
   const [hostDomain, setHostDomain] = useState('');
   const [hostIp, setHostIp] = useState('');
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
+  const [showAiKey, setShowAiKey] = useState(false);
+  const [testingAi, setTestingAi] = useState(false);
+  const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const backupRef = useRef<HTMLInputElement | null>(null);
+
+  const handleAiModeChange = (mode: AiProviderMode) => {
+    const preset = AI_PROVIDER_PRESETS.find((p) => p.id === mode);
+    onSave({
+      ...settings,
+      ai: {
+        ...settings.ai,
+        mode,
+        apiBaseUrl: preset ? preset.defaultBaseUrl : settings.ai.apiBaseUrl,
+        model: preset ? preset.defaultModel : settings.ai.model,
+      },
+    });
+    setAiTestResult(null);
+  };
+
+  const handleTestAi = async () => {
+    if (!onTestAiConnection) return;
+    setTestingAi(true);
+    setAiTestResult(null);
+    try {
+      const r = await onTestAiConnection(settings.ai);
+      setAiTestResult({ ok: r.ok, message: r.message });
+    } catch (e) {
+      setAiTestResult({ ok: false, message: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setTestingAi(false);
+    }
+  };
 
   const copyTerminalCmd = (shell: 'bash' | 'powershell') => {
     const port = settings.mixedPort;
@@ -328,11 +363,125 @@ export const Settings: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* 7. 应用内 GitHub 自动更新（不跳转浏览器） */}
+      {/* 7. AI 模型 API Key 与智能托管管理 */}
       <div className="glass-card p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-cyan-300">7. 应用内自动更新（GitHub Releases，不跳转浏览器）</h2>
+            <h2 className="text-sm font-semibold text-cyan-300 flex items-center gap-1.5">
+              <Bot className="w-4 h-4" />
+              7. AI 模型 API Key 与智能管家
+            </h2>
+            <p className="text-[11px] text-slate-400">
+              填写 DeepSeek / OpenAI / Gemini / Claude / 硅基流动 / 通义千问或 Ollama 的 Key，让 AI 直接帮你管节点、修微信卡顿和写分流规则
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            {onTestAiConnection && (
+              <button
+                disabled={testingAi}
+                onClick={handleTestAi}
+                className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 px-3 py-2 rounded-xl"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${testingAi ? 'animate-spin' : ''}`} />
+                {testingAi ? '测试中...' : '测试 API Key'}
+              </button>
+            )}
+            {onNavigate && (
+              <button
+                onClick={() => onNavigate('ai')}
+                className="flex items-center gap-1.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold px-3.5 py-2 rounded-xl"
+              >
+                <Bot className="w-3.5 h-3.5" />
+                进入 AI 管家
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+          <label className="space-y-1">
+            <span className="text-slate-400">AI 提供商（切换自动填地址与模型）</span>
+            <select
+              value={settings.ai.mode}
+              onChange={(e) => handleAiModeChange(e.target.value as AiProviderMode)}
+              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2"
+            >
+              {AI_PROVIDER_PRESETS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="space-y-1">
+            <span className="text-slate-400">API Base URL</span>
+            <input
+              value={settings.ai.apiBaseUrl}
+              onChange={(e) => onSave({ ...settings, ai: { ...settings.ai, apiBaseUrl: e.target.value } })}
+              placeholder="https://api.deepseek.com/v1"
+              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 font-mono"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-slate-400">模型名称</span>
+            <input
+              value={settings.ai.model}
+              onChange={(e) => onSave({ ...settings, ai: { ...settings.ai, model: e.target.value } })}
+              placeholder="deepseek-chat"
+              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 font-mono"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-slate-400">API Key</span>
+            <div className="relative">
+              <input
+                type={showAiKey ? 'text' : 'password'}
+                value={settings.ai.apiKey || ''}
+                onChange={(e) => onSave({ ...settings, ai: { ...settings.ai, apiKey: e.target.value } })}
+                placeholder={AI_PROVIDER_PRESETS.find((p) => p.id === settings.ai.mode)?.placeholderKey || 'sk-...'}
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-3 pr-9 py-2 font-mono"
+              />
+              <button
+                type="button"
+                onClick={() => setShowAiKey((v) => !v)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+              >
+                {showAiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </label>
+        </div>
+
+        <label className="flex items-center justify-between bg-slate-950/60 border border-slate-800 rounded-xl px-3.5 py-2.5 cursor-pointer">
+          <span>允许 AI 管家自动执行安全优化（如切换智能分流、开启微信直连、应用分流规则）</span>
+          <input
+            type="checkbox"
+            checked={Boolean(settings.ai.autoExecuteSafeActions)}
+            onChange={(e) =>
+              onSave({ ...settings, ai: { ...settings.ai, autoExecuteSafeActions: e.target.checked } })
+            }
+            className="accent-cyan-400"
+          />
+        </label>
+
+        {aiTestResult && (
+          <div
+            className={`rounded-xl px-3 py-2 border ${
+              aiTestResult.ok
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+            }`}
+          >
+            {aiTestResult.message}
+          </div>
+        )}
+      </div>
+
+      {/* 8. 应用内 GitHub 自动更新（不跳转浏览器） */}
+      <div className="glass-card p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-cyan-300">8. 应用内自动更新（GitHub Releases，不跳转浏览器）</h2>
             <p className="text-[11px] text-slate-400 mt-0.5">
               当前版本：v{updateInfo?.currentVersion || APP_VERSION}
               {updateInfo?.latestVersion ? ` · 远端最新：v${updateInfo.latestVersion}` : ''}

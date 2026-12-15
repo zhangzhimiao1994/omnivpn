@@ -1,8 +1,175 @@
 /**
  * 内置智能场景分流模板与默认全局设置
  */
-import type { AppSettings, PlatformOS, ScenarioProfile } from '../types/index.js';
+import type { AiProviderMode, AppSettings, PlatformOS, ScenarioProfile } from '../types/index.js';
 import { generateId } from '../utils.js';
+
+/** 中国大陆高频直连域名后缀（离线零延迟生效，含微信/腾讯/阿里/字节/百度/京东/美团/小红书/B站/地图/厂商推送） */
+export const CHINA_DIRECT_DOMAIN_SUFFIXES: string[] = [
+  'cn', 'qq.com', 'weixin.qq.com', 'wechat.com', 'tenpay.com', 'qpic.cn', 'qlogo.cn', 'gtimg.com',
+  'tencent.com', 'tencent-cloud.net', 'myqcloud.com', 'weixinbridge.com', 'servicewechat.com', 'wx.qq.com',
+  'baidu.com', 'bdstatic.com', 'bdimg.com', 'bcebos.com',
+  'taobao.com', 'tmall.com', 'alicdn.com', 'alipay.com', 'alipayobjects.com', 'aliyun.com', 'aliyuncs.com', 'amap.com', 'autonavi.com',
+  'jd.com', '360buyimg.com', 'pinduoduo.com', 'yangkeduo.com',
+  'bilibili.com', 'hdslb.com', 'bilivideo.com', 'zhihu.com', 'zhimg.com',
+  'douyin.com', 'douyinpic.com', 'douyinvod.com', 'bytedance.com', 'byteimg.com', 'snssdk.com', 'toutiao.com', 'pstatp.com', 'ixigua.com',
+  'xiaohongshu.com', 'xhscdn.com', 'weibo.com', 'sinaimg.cn', 'meituan.com', 'meituan.net', 'dianping.com',
+  '163.com', '126.net', 'netease.com', 'didi.cn', 'didiglobal.com',
+  'mi.com', 'miui.com', 'xiaomi.com', 'huawei.com', 'hicloud.com', 'oppo.com', 'vivo.com', 'vivo.com.cn',
+  'dingtalk.com', 'feishu.cn', 'larkoffice.com', 'wps.cn', 'csdn.net', 'gitee.com', '12306.cn',
+];
+
+/** 中国大陆核心运营商与微信/腾讯/阿里/字节/百度高频 IPv4 网段（离线兜底，解决微信 MMTLS 无 SNI 直连 IP 绕路问题） */
+export const CHINA_DIRECT_IP_CIDRS: string[] = [
+  '1.12.0.0/14', '1.80.0.0/13', '14.112.0.0/12', '27.0.0.0/10', '36.0.0.0/10',
+  '39.96.0.0/12', '42.80.0.0/12', '43.128.0.0/11', '47.92.0.0/14', '49.4.0.0/14',
+  '49.64.0.0/11', '58.0.0.0/10', '59.32.0.0/11', '60.0.0.0/10', '61.128.0.0/10',
+  '101.32.0.0/15', '101.80.0.0/12', '101.224.0.0/13', '109.244.0.0/16', '110.240.0.0/13',
+  '111.0.0.0/10', '112.0.0.0/10', '113.0.0.0/10', '114.64.0.0/10', '115.192.0.0/10',
+  '116.128.0.0/9', '117.0.0.0/9', '118.112.0.0/12', '119.0.0.0/10', '120.0.0.0/10',
+  '121.0.0.0/10', '122.0.0.0/10', '123.0.0.0/10', '124.0.0.0/10', '125.0.0.0/10',
+  '139.196.0.0/14', '139.224.0.0/14', '140.205.0.0/16', '140.206.0.0/15',
+  '180.96.0.0/11', '180.152.0.0/13', '182.80.0.0/12', '183.0.0.0/10',
+  '202.96.0.0/12', '218.0.0.0/10', '219.128.0.0/11', '220.160.0.0/11',
+  '221.0.0.0/10', '222.0.0.0/10', '223.0.0.0/10',
+];
+
+/** Android 智能分流模式下默认内核级绕过的国内主流 App 包名（零延迟原生直连，彻底杜绝微信/支付/出行卡顿） */
+export const CHINA_BYPASS_ANDROID_PACKAGES: string[] = [
+  'com.tencent.mm',                // 微信
+  'com.tencent.mobileqq',          // QQ
+  'com.tencent.wework',            // 企业微信
+  'com.eg.android.AlipayGphone',   // 支付宝
+  'com.taobao.taobao',             // 淘宝
+  'com.tmall.wireless',            // 天猫
+  'com.jingdong.app.mall',         // 京东
+  'com.xunmeng.pinduoduo',         // 拼多多
+  'com.ss.android.ugc.aweme',      // 抖音
+  'com.smile.gifmaker',            // 快手
+  'com.xingin.xhs',                // 小红书
+  'tv.danmaku.bili',               // 哔哩哔哩
+  'com.sina.weibo',                // 微博
+  'com.sankuai.meituan',           // 美团
+  'me.ele',                        // 饿了么
+  'com.dianping.v1',               // 大众点评
+  'com.autonavi.minimap',          // 高德地图
+  'com.baidu.BaiduMap',            // 百度地图
+  'com.baidu.searchbox',           // 百度
+  'com.sdu.didi.psnger',           // 滴滴出行
+  'com.MobileTicket',              // 铁路 12306
+  'com.alibaba.android.rimet',     // 钉钉
+  'com.ss.android.lark',           // 飞书
+  'com.netease.cloudmusic',        // 网易云音乐
+  'com.tencent.qqmusic',           // QQ 音乐
+  'com.zhihu.android',             // 知乎
+  'com.unionpay',                  // 云闪付
+  'cmb.pb',                        // 招商银行
+  'com.icbc',                      // 工商银行
+  'com.chinamworld.main',          // 建设银行
+  'com.android.bankabc',           // 农业银行
+  'com.chinamworld.bocmbci',       // 中国银行
+  'ctrip.android.view',            // 携程
+  'cn.wps.moffice_eng',            // WPS
+  'com.xiaomi.market',             // 小米应用商店
+  'com.huawei.appmarket',          // 华为应用市场
+  'com.bbk.appstore',              // vivo 应用商店
+  'com.heytap.market',             // OPPO 软件商店
+];
+
+/** 9 大主流 AI 模型提供方预设（切换时自动填充 API 地址与推荐模型） */
+export interface AiProviderPreset {
+  id: AiProviderMode;
+  name: string;
+  defaultBaseUrl: string;
+  defaultModel: string;
+  needsKey: boolean;
+  needsProxy: boolean;
+  placeholderKey: string;
+}
+
+export const AI_PROVIDER_PRESETS: AiProviderPreset[] = [
+  {
+    id: 'deepseek',
+    name: 'DeepSeek（国内直连推荐）',
+    defaultBaseUrl: 'https://api.deepseek.com/v1',
+    defaultModel: 'deepseek-chat',
+    needsKey: true,
+    needsProxy: false,
+    placeholderKey: 'sk-...',
+  },
+  {
+    id: 'openai',
+    name: 'OpenAI (GPT-4o / o3)',
+    defaultBaseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o-mini',
+    needsKey: true,
+    needsProxy: true,
+    placeholderKey: 'sk-proj-...',
+  },
+  {
+    id: 'gemini',
+    name: 'Google Gemini API',
+    defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    defaultModel: 'gemini-2.5-flash',
+    needsKey: true,
+    needsProxy: true,
+    placeholderKey: 'AIza...',
+  },
+  {
+    id: 'claude',
+    name: 'Anthropic Claude',
+    defaultBaseUrl: 'https://api.anthropic.com/v1',
+    defaultModel: 'claude-3-5-sonnet-latest',
+    needsKey: true,
+    needsProxy: true,
+    placeholderKey: 'sk-ant-...',
+  },
+  {
+    id: 'siliconflow',
+    name: '硅基流动 SiliconFlow（国内直连）',
+    defaultBaseUrl: 'https://api.siliconflow.cn/v1',
+    defaultModel: 'Qwen/Qwen2.5-72B-Instruct',
+    needsKey: true,
+    needsProxy: false,
+    placeholderKey: 'sk-...',
+  },
+  {
+    id: 'qwen',
+    name: '阿里通义千问 DashScope（国内直连）',
+    defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    defaultModel: 'qwen-plus',
+    needsKey: true,
+    needsProxy: false,
+    placeholderKey: 'sk-...',
+  },
+  {
+    id: 'openrouter',
+    name: 'OpenRouter（聚合多模型）',
+    defaultBaseUrl: 'https://openrouter.ai/api/v1',
+    defaultModel: 'openai/gpt-4o-mini',
+    needsKey: true,
+    needsProxy: true,
+    placeholderKey: 'sk-or-...',
+  },
+  {
+    id: 'ollama',
+    name: '本地 Ollama（免 Key）',
+    defaultBaseUrl: 'http://127.0.0.1:11434/v1',
+    defaultModel: 'qwen2.5:7b',
+    needsKey: false,
+    needsProxy: false,
+    placeholderKey: '本地无需填写',
+  },
+  {
+    id: 'offline',
+    name: '内置离线智能引擎（免 Key）',
+    defaultBaseUrl: '',
+    defaultModel: 'builtin-offline',
+    needsKey: false,
+    needsProxy: false,
+    placeholderKey: '离线引擎无需填写',
+  },
+];
 
 export const BUILTIN_SCENARIOS: ScenarioProfile[] = [
   {
@@ -104,9 +271,17 @@ export const BUILTIN_SCENARIOS: ScenarioProfile[] = [
       { type: 'DOMAIN-SUFFIX', value: 'baidu.com' },
       { type: 'DOMAIN-SUFFIX', value: 'qq.com' },
       { type: 'DOMAIN-SUFFIX', value: 'weixin.qq.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'wechat.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'tenpay.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'alipay.com' },
       { type: 'DOMAIN-SUFFIX', value: 'bilibili.com' },
       { type: 'DOMAIN-SUFFIX', value: 'taobao.com' },
       { type: 'DOMAIN-SUFFIX', value: 'jd.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'douyin.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'xiaohongshu.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'meituan.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'amap.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'weibo.com' },
       { type: 'DOMAIN-SUFFIX', value: 'zhihu.com' },
       { type: 'IP-CIDR', value: '10.0.0.0/8' },
       { type: 'IP-CIDR', value: '172.16.0.0/12' },
@@ -167,6 +342,7 @@ export function createDefaultSettings(platform: PlatformOS = 'windows'): AppSett
     adblockEnabled: true,
     perAppMode: 'off',
     perAppList: [],
+    bypassChinaApps: true,
     autoStart: false,
     minimizeToTrayOnClose: true,
     silentStart: false,
@@ -181,9 +357,10 @@ export function createDefaultSettings(platform: PlatformOS = 'windows'): AppSett
     },
     ai: {
       mode: 'offline',
-      apiBaseUrl: 'https://api.openai.com/v1',
+      apiBaseUrl: 'https://api.deepseek.com/v1',
       apiKey: '',
-      model: 'gpt-4o-mini',
+      model: 'deepseek-chat',
+      autoExecuteSafeActions: false,
     },
     sync: {
       enabled: false,

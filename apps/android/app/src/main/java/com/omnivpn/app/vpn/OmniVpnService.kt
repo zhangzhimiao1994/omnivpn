@@ -32,8 +32,11 @@ class OmniVpnService : VpnService() {
         const val EXTRA_CONFIG = "config"
         const val EXTRA_MIXED_PORT = "mixed_port"
         const val EXTRA_NODE_NAME = "node_name"
+        const val EXTRA_PROXY_MODE = "proxy_mode"
+        const val EXTRA_BYPASS_CHINA_APPS = "bypass_china_apps"
         const val EXTRA_PER_APP_MODE = "per_app_mode"
         const val EXTRA_PER_APP_LIST = "per_app_list"
+        const val EXTRA_CHINA_BYPASS_LIST = "china_bypass_list"
         private const val CHANNEL_ID = "omnivpn_tunnel_v2"
         private const val NOTIF_ID = 1001
 
@@ -131,8 +134,11 @@ class OmniVpnService : VpnService() {
                 val config = intent.getStringExtra(EXTRA_CONFIG) ?: "{}"
                 val mixedPort = intent.getIntExtra(EXTRA_MIXED_PORT, 7890)
                 val nodeName = intent.getStringExtra(EXTRA_NODE_NAME)?.takeIf { it.isNotBlank() } ?: core
+                val proxyMode = intent.getStringExtra(EXTRA_PROXY_MODE) ?: "rule"
+                val bypassChinaApps = intent.getBooleanExtra(EXTRA_BYPASS_CHINA_APPS, true)
                 val perAppMode = intent.getStringExtra(EXTRA_PER_APP_MODE) ?: "off"
                 val perAppList = intent.getStringArrayListExtra(EXTRA_PER_APP_LIST) ?: arrayListOf()
+                val chinaBypassList = intent.getStringArrayListExtra(EXTRA_CHINA_BYPASS_LIST) ?: arrayListOf()
                 currentNodeName = nodeName
                 connectedAtMs = System.currentTimeMillis()
                 startForeground(
@@ -140,7 +146,7 @@ class OmniVpnService : VpnService() {
                     buildNotification(nodeName, "proxy  · 正在建立隧道...", "OmniVPN 后台常驻管理已就绪"),
                 )
                 FloatingSpeedService.syncWithPreference(applicationContext)
-                startTunnel(core, config, mixedPort, nodeName, perAppMode, perAppList)
+                startTunnel(core, config, mixedPort, nodeName, proxyMode, bypassChinaApps, perAppMode, perAppList, chinaBypassList)
             }
         }
         return START_STICKY
@@ -151,8 +157,11 @@ class OmniVpnService : VpnService() {
         configJson: String,
         mixedPort: Int,
         nodeName: String,
+        proxyMode: String,
+        bypassChinaApps: Boolean,
         perAppMode: String,
         perAppList: List<String>,
+        chinaBypassList: List<String>,
     ) {
         stopTunnel()
         val builder = Builder()
@@ -162,7 +171,8 @@ class OmniVpnService : VpnService() {
             .addRoute("0.0.0.0", 0)
             .addDnsServer("1.1.1.1")
 
-        // 分应用代理支持（任何模式都确保排除自身包名，避免 libsingbox.so 出站流量回环）
+        // 分应用代理支持（任何模式都确保排除自身防回环；智能分流模式下自动内核级绕过微信等国内主流 App 零延迟直连）
+        var autoBypassedCount = 0
         if (perAppMode == "whitelist" && perAppList.isNotEmpty()) {
             perAppList.filter { it != packageName }.forEach { pkg ->
                 runCatching { builder.addAllowedApplication(pkg) }
@@ -171,11 +181,25 @@ class OmniVpnService : VpnService() {
             perAppList.forEach { pkg -> runCatching { builder.addDisallowedApplication(pkg) } }
             runCatching { builder.addDisallowedApplication(packageName) }
         } else {
+            if (proxyMode == "rule" && bypassChinaApps && chinaBypassList.isNotEmpty()) {
+                chinaBypassList.forEach { pkg ->
+                    if (pkg != packageName) {
+                        val ok = runCatching {
+                            builder.addDisallowedApplication(pkg)
+                            true
+                        }.getOrDefault(false)
+                        if (ok) autoBypassedCount++
+                    }
+                }
+            }
             runCatching { builder.addDisallowedApplication(packageName) }
         }
 
         tunInterface = builder.establish()
         val tunFd = tunInterface?.fd ?: return
+        if (autoBypassedCount > 0) {
+            AndroidCoreEngine.appendLog("已自动内核级绕过 $autoBypassedCount 个国内主流应用（微信/支付宝/淘宝/抖音等原生直连不卡顿）")
+        }
         AndroidCoreEngine.start(applicationContext, core, configJson, tunFd, mixedPort, nodeName)
         connectedAtMs = System.currentTimeMillis()
         mainHandler.removeCallbacks(statsTicker)

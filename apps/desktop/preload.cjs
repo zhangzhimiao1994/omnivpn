@@ -57,6 +57,7 @@ const bridge = {
   },
   askAi: (prompt) => ipcRenderer.invoke('omni:askAi', prompt),
   runDiagnostics: () => ipcRenderer.invoke('omni:runDiagnostics'),
+  testAiConnection: (cfg) => ipcRenderer.invoke('omni:testAiConnection', cfg),
   previewVpsScript: (cfg) => ipcRenderer.invoke('omni:previewVpsScript', cfg),
   deployVps: (cfg, onOutput) => {
     let cleanup = () => {};

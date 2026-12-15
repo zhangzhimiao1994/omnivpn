@@ -367,12 +367,25 @@ export interface FailoverEvent {
   reason: string;
 }
 
+/** AI 模型提供方类型 */
+export type AiProviderMode =
+  | 'offline'
+  | 'deepseek'
+  | 'openai'
+  | 'gemini'
+  | 'claude'
+  | 'siliconflow'
+  | 'qwen'
+  | 'openrouter'
+  | 'ollama';
+
 /** AI 智能助手配置 */
 export interface AiAssistantConfig {
-  mode: 'offline' | 'openai' | 'gemini' | 'ollama';
+  mode: AiProviderMode;
   apiBaseUrl: string;
   apiKey?: string;
   model: string;
+  autoExecuteSafeActions?: boolean;
 }
 
 /** 自托管 VPN 服务端支持的入站协议槽位（同机多协议共存） */
@@ -563,6 +576,7 @@ export interface AppSettings {
   adblockEnabled: boolean;
   perAppMode: 'off' | 'whitelist' | 'blacklist';
   perAppList: string[];
+  bypassChinaApps?: boolean;
   autoStart: boolean;
   minimizeToTrayOnClose: boolean;
   silentStart: boolean;
@@ -710,11 +724,29 @@ export interface ExternalBenchmarkResult {
   items: ExternalProbeItem[];
 }
 
+/** AI 可执行的智能管理动作 */
+export interface AiSuggestedAction {
+  type:
+    | 'set_proxy_mode'
+    | 'toggle_bypass_china_apps'
+    | 'switch_node'
+    | 'clean_dead_nodes'
+    | 'run_speedtest'
+    | 'reconnect';
+  label: string;
+  proxyMode?: ProxyMode;
+  enabled?: boolean;
+  nodeId?: string;
+  nodeName?: string;
+}
+
 /** AI 对话响应 */
 export interface AiAssistantReply {
   message: string;
   suggestedRules?: RoutingRule[];
   suggestedRewrites?: AdblockRewriteRule[];
+  actions?: AiSuggestedAction[];
+  providerUsed?: string;
   diagnostics?: Array<{
     level: 'ok' | 'warn' | 'error';
     title: string;

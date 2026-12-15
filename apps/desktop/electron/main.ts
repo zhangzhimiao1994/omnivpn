@@ -25,6 +25,7 @@ import {
   rankNodes,
   runSmartDiagnostics,
   runSubStorePipeline,
+  testAiProviderConnection,
 } from '@omnivpn/core';
 import type {
   AppSettings,
@@ -697,6 +698,9 @@ function registerIpc(): void {
       recentLogs: coreManager.getLogs(),
     });
   });
+  ipcMain.handle('omni:testAiConnection', (_e, cfg?: AppSettings['ai']) =>
+    testAiProviderConnection(cfg || store.get().settings.ai),
+  );
 
   ipcMain.handle('omni:previewVpsScript', (_e, cfg: VpsDeployConfig) => generateVpsDeployScript(cfg));
   ipcMain.handle('omni:deployVps', async (_e, cfg: VpsDeployConfig) => {
