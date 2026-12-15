@@ -66,14 +66,31 @@ export const Dashboard: React.FC<Props> = ({
 
   useEffect(() => {
     if (!isAndroid || !window.omniAndroidBridge) return;
-    try {
-      const f = JSON.parse(window.omniAndroidBridge.invoke('getFloatingWindowState', '{}')) as { enabled?: boolean };
-      setFloatingOn(Boolean(f.enabled));
-      const b = JSON.parse(window.omniAndroidBridge.invoke('getBatteryOptimizationState', '{}')) as { ignoring?: boolean };
-      setBatteryWhitelisted(Boolean(b.ignoring));
-      const n = JSON.parse(window.omniAndroidBridge.invoke('getNotificationPermissionState', '{}')) as { enabled?: boolean };
-      if (typeof n.enabled === 'boolean') setNotifEnabled(n.enabled);
-    } catch { /* ignore */ }
+    const refreshAndroidStates = () => {
+      if (!window.omniAndroidBridge) return;
+      try {
+        const f = JSON.parse(window.omniAndroidBridge.invoke('getFloatingWindowState', '{}')) as { enabled?: boolean };
+        setFloatingOn(Boolean(f.enabled));
+        const b = JSON.parse(window.omniAndroidBridge.invoke('getBatteryOptimizationState', '{}')) as { ignoring?: boolean };
+        setBatteryWhitelisted(Boolean(b.ignoring));
+        const n = JSON.parse(window.omniAndroidBridge.invoke('getNotificationPermissionState', '{}')) as { enabled?: boolean };
+        if (typeof n.enabled === 'boolean') setNotifEnabled(n.enabled);
+      } catch { /* ignore */ }
+    };
+    refreshAndroidStates();
+    const onFloatingChanged = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ enabled?: boolean }>).detail;
+      if (typeof detail?.enabled === 'boolean') setFloatingOn(detail.enabled);
+    };
+    const onVis = () => { if (!document.hidden) refreshAndroidStates(); };
+    window.addEventListener('omni-floating-changed', onFloatingChanged);
+    window.addEventListener('omni-permissions-refresh', refreshAndroidStates);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('omni-floating-changed', onFloatingChanged);
+      window.removeEventListener('omni-permissions-refresh', refreshAndroidStates);
+      document.removeEventListener('visibilitychange', onVis);
+    };
   }, [isAndroid]);
 
   const handleNotificationPermission = () => {

@@ -25,6 +25,7 @@ import androidx.core.view.WindowInsetsCompat
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import com.omnivpn.app.bridge.OmniJsBridge
+import com.omnivpn.app.vpn.FloatingSpeedService
 import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
@@ -196,6 +197,20 @@ class MainActivity : AppCompatActivity() {
                 else moveTaskToBack(true)
             }
         })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val floatingActive = FloatingSpeedService.syncWithPreference(applicationContext)
+        if (::webView.isInitialized) {
+            webView.post {
+                val detail = JSONObject().put("enabled", floatingActive).toString()
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('omni-floating-changed', { detail: $detail }));window.dispatchEvent(new CustomEvent('omni-permissions-refresh'));",
+                    null,
+                )
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

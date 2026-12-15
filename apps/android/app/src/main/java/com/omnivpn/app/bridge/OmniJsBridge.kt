@@ -50,6 +50,9 @@ class OmniJsBridge(
         OmniVpnService.onStoppedListener = {
             onDispatchWebEvent("omni-vpn-stopped", "{}")
         }
+        FloatingSpeedService.onStateChangedListener = { showing ->
+            onDispatchWebEvent("omni-floating-changed", JSONObject().put("enabled", showing).toString())
+        }
     }
     @JavascriptInterface
     fun invoke(method: String, payloadJson: String): String {
@@ -221,13 +224,14 @@ class OmniJsBridge(
 
             "getAppVersion" -> {
                 val ver = runCatching {
-                    activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "1.0.0"
-                }.getOrDefault("1.0.0")
+                    activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "1.0.1"
+                }.getOrDefault("1.0.1")
                 JSONObject().put("ok", true).put("version", ver).toString()
             }
 
             "toggleFloatingWindow" -> {
                 val enabled = payload.optBoolean("enabled", true)
+                FloatingSpeedService.setEnabledPref(activity.applicationContext, enabled)
                 if (enabled) {
                     if (!Settings.canDrawOverlays(activity)) {
                         val intent = Intent(
@@ -239,11 +243,11 @@ class OmniJsBridge(
                             .put("ok", false)
                             .put("needPermission", true)
                             .put("enabled", false)
-                            .put("message", "请在系统设置中开启 OmniVPN 的「悬浮窗 / 显示在其他应用上层」权限")
+                            .put("message", "已记录开启偏好，授权悬浮窗权限后返回 App 将自动常驻显示")
                             .toString()
                     } else {
                         activity.startService(Intent(activity, FloatingSpeedService::class.java))
-                        JSONObject().put("ok", true).put("enabled", true).put("message", "已开启实时网速悬浮窗").toString()
+                        JSONObject().put("ok", true).put("enabled", true).put("message", "已开启实时网速悬浮窗（后续自动常驻）").toString()
                     }
                 } else {
                     activity.stopService(Intent(activity, FloatingSpeedService::class.java))
@@ -252,9 +256,11 @@ class OmniJsBridge(
             }
 
             "getFloatingWindowState" -> {
+                val active = FloatingSpeedService.syncWithPreference(activity.applicationContext)
                 JSONObject()
                     .put("ok", true)
-                    .put("enabled", FloatingSpeedService.isShowing)
+                    .put("enabled", active)
+                    .put("prefEnabled", FloatingSpeedService.isEnabledPref(activity.applicationContext))
                     .put("hasPermission", Settings.canDrawOverlays(activity))
                     .toString()
             }
@@ -448,7 +454,7 @@ class OmniJsBridge(
             conn.readTimeout = (connectTimeoutMs + 5000).coerceIn(4000, 20000)
             val upper = methodName.uppercase()
             conn.requestMethod = if (upper == "PATCH") "POST" else upper
-            conn.setRequestProperty("User-Agent", "OmniVPN-Sync/1.0.0")
+            conn.setRequestProperty("User-Agent", "OmniVPN-Sync/1.0.1")
             if (headersObj != null) {
                 val keys = headersObj.keys()
                 while (keys.hasNext()) {

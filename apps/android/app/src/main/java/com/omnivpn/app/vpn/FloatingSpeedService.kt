@@ -1,6 +1,7 @@
 package com.omnivpn.app.vpn
 
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -21,13 +22,51 @@ import kotlin.math.abs
 
 /**
  * Android 实时网速悬浮窗服务
- * 可自由拖动、半透明深色胶囊，实时显示 ↓下行 / ↑上行速率与连接状态，轻点可回到主界面
+ * - 持久化用户开启意愿与拖动坐标（SharedPreferences），一次开启授权后重启 App、切后台或重连 VPN 均自动常驻
+ * - 可自由拖动、半透明深色胶囊，实时显示 ↓下行 / ↑上行速率与连接状态，轻点可回到主界面
  */
 class FloatingSpeedService : Service() {
     companion object {
+        private const val PREFS_NAME = "omnivpn_prefs"
+        private const val KEY_FLOATING_ENABLED = "floating_enabled"
+        private const val KEY_FLOATING_X = "floating_x"
+        private const val KEY_FLOATING_Y = "floating_y"
+
         @Volatile
         var isShowing: Boolean = false
             private set
+
+        @Volatile
+        var onStateChangedListener: ((Boolean) -> Unit)? = null
+
+        fun isEnabledPref(ctx: Context): Boolean {
+            return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_FLOATING_ENABLED, false)
+        }
+
+        fun setEnabledPref(ctx: Context, enabled: Boolean) {
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_FLOATING_ENABLED, enabled)
+                .apply()
+        }
+
+        /** 根据持久化设置与悬浮窗权限自动同步启动/停止悬浮窗 */
+        fun syncWithPreference(ctx: Context): Boolean {
+            val want = isEnabledPref(ctx)
+            val canDraw = Settings.canDrawOverlays(ctx)
+            if (want && canDraw) {
+                if (!isShowing) {
+                    runCatching { ctx.startService(Intent(ctx, FloatingSpeedService::class.java)) }
+                }
+                return true
+            }
+            if (!want && isShowing) {
+                runCatching { ctx.stopService(Intent(ctx, FloatingSpeedService::class.java)) }
+                return false
+            }
+            return isShowing
+        }
     }
 
     private var windowManager: WindowManager? = null
@@ -54,6 +93,10 @@ class FloatingSpeedService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        return START_STICKY
+    }
+
     override fun onCreate() {
         super.onCreate()
         if (!Settings.canDrawOverlays(this)) {
@@ -61,6 +104,10 @@ class FloatingSpeedService : Service() {
             return
         }
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val savedX = prefs.getInt(KEY_FLOATING_X, 24)
+        val savedY = prefs.getInt(KEY_FLOATING_Y, 220)
 
         val bg = GradientDrawable().apply {
             setColor(Color.parseColor("#D90F172A"))
@@ -91,8 +138,8 @@ class FloatingSpeedService : Service() {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 24
-            y = 220
+            x = savedX
+            y = savedY
         }
 
         var initX = 0
@@ -121,7 +168,12 @@ class FloatingSpeedService : Service() {
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) {
+                    if (moved) {
+                        prefs.edit()
+                            .putInt(KEY_FLOATING_X, params.x)
+                            .putInt(KEY_FLOATING_Y, params.y)
+                            .apply()
+                    } else {
                         val open = Intent(this, MainActivity::class.java).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                         }
@@ -138,6 +190,7 @@ class FloatingSpeedService : Service() {
         runCatching {
             windowManager?.addView(tv, params)
             isShowing = true
+            runCatching { onStateChangedListener?.invoke(true) }
             handler.post(ticker)
         }
     }
@@ -147,6 +200,7 @@ class FloatingSpeedService : Service() {
         overlayView?.let { v -> runCatching { windowManager?.removeView(v) } }
         overlayView = null
         isShowing = false
+        runCatching { onStateChangedListener?.invoke(false) }
         super.onDestroy()
     }
 }

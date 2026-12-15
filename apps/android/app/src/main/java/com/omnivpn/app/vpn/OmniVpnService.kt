@@ -109,10 +109,13 @@ class OmniVpnService : VpnService() {
             }
             ACTION_TOGGLE_FLOAT -> {
                 if (FloatingSpeedService.isShowing) {
+                    FloatingSpeedService.setEnabledPref(applicationContext, false)
                     stopService(Intent(this, FloatingSpeedService::class.java))
                 } else if (Settings.canDrawOverlays(this)) {
+                    FloatingSpeedService.setEnabledPref(applicationContext, true)
                     startService(Intent(this, FloatingSpeedService::class.java))
                 } else {
+                    FloatingSpeedService.setEnabledPref(applicationContext, true)
                     runCatching {
                         val permIntent = Intent(
                             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -136,6 +139,7 @@ class OmniVpnService : VpnService() {
                     NOTIF_ID,
                     buildNotification(nodeName, "proxy  · 正在建立隧道...", "OmniVPN 后台常驻管理已就绪"),
                 )
+                FloatingSpeedService.syncWithPreference(applicationContext)
                 startTunnel(core, config, mixedPort, nodeName, perAppMode, perAppList)
             }
         }
