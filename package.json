@@ -2,7 +2,29 @@
   "name": "omnivpn",
   "version": "1.0.0",
   "private": true,
-  "description": "OmniVPN - 全协议、多内核调度、自托管服务端与多端同步的代理客户端",
+  "license": "MIT",
+  "description": "OmniVPN - Cross-platform multi-core proxy & self-hosted VPN platform with 8-platform real unlock testing and E2EE multi-device sync",
+  "homepage": "https://github.com/zhangzhimiao1994/omnivpn#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zhangzhimiao1994/omnivpn.git"
+  },
+  "bugs": {
+    "url": "https://github.com/zhangzhimiao1994/omnivpn/issues"
+  },
+  "keywords": [
+    "vpn",
+    "proxy",
+    "sing-box",
+    "clash",
+    "mihomo",
+    "vless",
+    "hysteria2",
+    "wireguard",
+    "amneziawg",
+    "self-hosted",
+    "cross-platform"
+  ],
   "workspaces": [
     "packages/*",
     "apps/desktop",
