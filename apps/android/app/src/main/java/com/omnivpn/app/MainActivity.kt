@@ -30,6 +30,7 @@ import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
+    private lateinit var jsBridge: OmniJsBridge
     private var pendingVpnStart: (() -> Unit)? = null
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     @Volatile
@@ -152,41 +153,39 @@ class MainActivity : AppCompatActivity() {
                 return true
             }
         }
-        webView.addJavascriptInterface(
-            OmniJsBridge(
-                this,
-                onRequestVpnPermission = { intent: Intent, onGranted: () -> Unit ->
-                    pendingVpnStart = onGranted
-                    vpnPermissionLauncher.launch(intent)
-                },
-                pendingImportProvider = {
-                    val txt = pendingImportText
-                    pendingImportText = null
-                    txt
-                },
-                onDispatchWebEvent = { eventName: String, detailJson: String ->
-                    webView.post {
-                        webView.evaluateJavascript(
-                            "window.dispatchEvent(new CustomEvent('$eventName', { detail: $detailJson }));",
-                            null,
-                        )
-                    }
-                },
-                onLaunchQrScan = {
-                    val opts = ScanOptions().apply {
-                        setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                        setPrompt("对准节点或订阅二维码")
-                        setBeepEnabled(false)
-                        setOrientationLocked(false)
-                    }
-                    qrScanLauncher.launch(opts)
-                },
-                onRequestNotificationPermission = {
-                    ensureNotificationPermission(openSettingsIfDenied = true)
-                },
-            ),
-            "omniAndroidBridge",
+        jsBridge = OmniJsBridge(
+            this,
+            onRequestVpnPermission = { intent: Intent, onGranted: () -> Unit ->
+                pendingVpnStart = onGranted
+                vpnPermissionLauncher.launch(intent)
+            },
+            pendingImportProvider = {
+                val txt = pendingImportText
+                pendingImportText = null
+                txt
+            },
+            onDispatchWebEvent = { eventName: String, detailJson: String ->
+                webView.post {
+                    webView.evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('$eventName', { detail: $detailJson }));",
+                        null,
+                    )
+                }
+            },
+            onLaunchQrScan = {
+                val opts = ScanOptions().apply {
+                    setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                    setPrompt("对准节点或订阅二维码")
+                    setBeepEnabled(false)
+                    setOrientationLocked(false)
+                }
+                qrScanLauncher.launch(opts)
+            },
+            onRequestNotificationPermission = {
+                ensureNotificationPermission(openSettingsIfDenied = true)
+            },
         )
+        webView.addJavascriptInterface(jsBridge, "omniAndroidBridge")
         container.addView(webView)
         webView.loadUrl("file:///android_asset/web/index.html")
         setContentView(container)
@@ -202,6 +201,9 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         val floatingActive = FloatingSpeedService.syncWithPreference(applicationContext)
+        if (::jsBridge.isInitialized) {
+            jsBridge.tryResumePendingInstall()
+        }
         if (::webView.isInitialized) {
             webView.post {
                 val detail = JSONObject().put("enabled", floatingActive).toString()

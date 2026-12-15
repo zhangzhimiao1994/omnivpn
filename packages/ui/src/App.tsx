@@ -88,6 +88,7 @@ export const App: React.FC = () => {
   const [connCheckMsg, setConnCheckMsg] = useState<string>('点击检查真实连接与出口 IP');
   const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
   const [updateProgress, setUpdateProgress] = useState<UpdateDownloadProgress | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [autoProbingIds, setAutoProbingIds] = useState<string[]>([]);
@@ -266,9 +267,17 @@ export const App: React.FC = () => {
       if (p.percent >= 100) setInstallingUpdate(false);
     });
     const onUpdateErr = (evt: Event) => {
-      const detail = (evt as CustomEvent<{ message?: string }>).detail;
+      const detail = (evt as CustomEvent<{ message?: string; cancelled?: boolean }>).detail;
       setInstallingUpdate(false);
-      showToast(`更新下载失败：${detail?.message || '请稍后重试'}`);
+      if (detail?.cancelled) {
+        setUpdateProgress(null);
+        setUpdateError(null);
+        showToast('已取消应用内更新下载');
+      } else {
+        const msg = detail?.message || '请稍后重试';
+        setUpdateError(msg);
+        showToast(`更新下载失败：${msg}`);
+      }
     };
     window.addEventListener('omni-update-error', onUpdateErr);
 
@@ -666,12 +675,14 @@ export const App: React.FC = () => {
             settings={state.settings}
             updateInfo={updateInfo}
             updateProgress={updateProgress}
+            updateError={updateError}
             checkingUpdate={checkingUpdate}
             installingUpdate={installingUpdate}
             onSave={async (s) => { await bridge.saveSettings(s); await refreshState(); }}
             onExportBackup={() => bridge.exportFullBackup()}
             onImportBackup={async (json) => { await bridge.importFullBackup(json); await refreshState(); showToast('全量配置备份已恢复'); }}
             onCheckUpdate={async () => {
+              setUpdateError(null);
               setCheckingUpdate(true);
               try {
                 const info = await bridge.checkAppUpdate();
@@ -684,16 +695,33 @@ export const App: React.FC = () => {
               }
             }}
             onInstallUpdate={async (info) => {
+              setUpdateError(null);
               setInstallingUpdate(true);
-              setUpdateProgress({ percent: 0, downloadedBytes: 0, totalBytes: info.assetSize || 0 });
+              setUpdateProgress({
+                percent: 0,
+                downloadedBytes: 0,
+                totalBytes: info.assetSize || 0,
+                stage: '正在连接下载线路...',
+              });
               try {
                 const res = await bridge.downloadAndInstallUpdate(info);
                 showToast(res.message);
-                if (!res.ok) setInstallingUpdate(false);
+                if (!res.ok) {
+                  setInstallingUpdate(false);
+                  setUpdateError(res.message);
+                }
               } catch (e) {
+                const msg = e instanceof Error ? e.message : String(e);
                 setInstallingUpdate(false);
-                showToast(`更新失败：${e instanceof Error ? e.message : String(e)}`);
+                setUpdateError(msg);
+                showToast(`更新失败：${msg}`);
               }
+            }}
+            onCancelUpdate={async () => {
+              await bridge.cancelUpdateDownload?.();
+              setInstallingUpdate(false);
+              setUpdateProgress(null);
+              showToast('已取消下载');
             }}
           />
         )}

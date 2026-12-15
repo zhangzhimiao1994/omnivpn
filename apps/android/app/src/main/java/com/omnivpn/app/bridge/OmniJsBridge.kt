@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.net.VpnService
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.webkit.JavascriptInterface
@@ -22,12 +23,14 @@ import java.io.BufferedReader
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStreamReader
+import java.io.InterruptedIOException
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.Socket
 import java.net.URL
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Android WebView 原生桥接器
@@ -42,6 +45,11 @@ class OmniJsBridge(
     private val onRequestNotificationPermission: () -> Boolean,
 ) {
     private val ioExecutor = Executors.newCachedThreadPool()
+    private val updateCancelled = AtomicBoolean(false)
+    @Volatile
+    private var activeUpdateConn: HttpURLConnection? = null
+    @Volatile
+    private var pendingInstallApk: File? = null
 
     init {
         AndroidCoreEngine.setLogSink { line ->
@@ -224,8 +232,8 @@ class OmniJsBridge(
 
             "getAppVersion" -> {
                 val ver = runCatching {
-                    activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "1.0.1"
-                }.getOrDefault("1.0.1")
+                    activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "1.0.2"
+                }.getOrDefault("1.0.2")
                 JSONObject().put("ok", true).put("version", ver).toString()
             }
 
@@ -366,13 +374,23 @@ class OmniJsBridge(
                 val urlStr = payload.optString("url", "")
                 val fileName = payload.optString("fileName", "OmniVPN-update.apk")
                 val authToken = payload.optString("authToken", "")
+                val expectedSize = payload.optLong("expectedSize", 0L)
+                val mirrorPrefix = payload.optString("mirrorPrefix", "")
                 if (urlStr.isBlank()) {
                     return JSONObject().put("ok", false).put("error", "下载地址为空").toString()
                 }
+                updateCancelled.set(false)
                 ioExecutor.execute {
-                    downloadAndInstallApkAsync(urlStr, fileName, authToken)
+                    downloadAndInstallApkAsync(urlStr, fileName, authToken, expectedSize, mirrorPrefix)
                 }
                 JSONObject().put("ok", true).put("message", "已开始在应用内下载安装包").toString()
+            }
+
+            "cancelUpdateDownload" -> {
+                updateCancelled.set(true)
+                runCatching { activeUpdateConn?.disconnect() }
+                activeUpdateConn = null
+                """{"ok":true}"""
             }
 
             "readClipboard" -> {
@@ -454,7 +472,7 @@ class OmniJsBridge(
             conn.readTimeout = (connectTimeoutMs + 5000).coerceIn(4000, 20000)
             val upper = methodName.uppercase()
             conn.requestMethod = if (upper == "PATCH") "POST" else upper
-            conn.setRequestProperty("User-Agent", "OmniVPN-Sync/1.0.1")
+            conn.setRequestProperty("User-Agent", "OmniVPN-Sync/1.0.2")
             if (headersObj != null) {
                 val keys = headersObj.keys()
                 while (keys.hasNext()) {
@@ -589,94 +607,290 @@ class OmniJsBridge(
         }
     }
 
-    private fun downloadAndInstallApkAsync(urlStr: String, fileName: String, authToken: String) {
+    private data class DownloadCandidate(
+        val url: String,
+        val useProxy: Boolean,
+        val label: String,
+    )
+
+    private fun downloadAndInstallApkAsync(
+        urlStr: String,
+        fileName: String,
+        authToken: String,
+        expectedSize: Long,
+        mirrorPrefix: String,
+    ) {
+        val updateDir = File(activity.cacheDir, "updates").apply { mkdirs() }
+        val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val targetFile = File(updateDir, if (safeName.endsWith(".apk")) safeName else "$safeName.apk")
+        val tmpFile = File(updateDir, "${targetFile.name}.tmp")
+
+        val ghIdx = urlStr.indexOf("https://github.com/")
+        val rawGithubUrl = if (ghIdx >= 0) urlStr.substring(ghIdx) else ""
+        val candidates = ArrayList<DownloadCandidate>()
+        val seen = HashSet<String>()
+        fun addCandidate(url: String, useProxy: Boolean, label: String) {
+            if (url.isBlank()) return
+            val key = "$useProxy|$url"
+            if (seen.add(key)) candidates.add(DownloadCandidate(url, useProxy, label))
+        }
+
+        // 1. 若当前 VPN 隧道正在运行，优先经本机代理端口下载（因 App 自身被排除在 VPN TUN 外防回环）
+        if (AndroidCoreEngine.isRunning) {
+            addCandidate(if (rawGithubUrl.isNotEmpty()) rawGithubUrl else urlStr, true, "本机代理隧道")
+        }
+        // 2. 若用户填写了自定义加速镜像，优先直连镜像
+        if (mirrorPrefix.isNotBlank()) {
+            addCandidate(urlStr, false, "自定义镜像")
+        }
+        // 3. GitHub 直连
+        addCandidate(if (rawGithubUrl.isNotEmpty()) rawGithubUrl else urlStr, false, "GitHub 直连")
+        // 4. 内置公共加速镜像自动回退
+        if (rawGithubUrl.isNotEmpty()) {
+            addCandidate("https://ghfast.top/$rawGithubUrl", false, "加速镜像 ghfast.top")
+            addCandidate("https://gh-proxy.com/$rawGithubUrl", false, "加速镜像 gh-proxy.com")
+        }
+
+        var succeeded = false
+        var lastErr = "网络连接失败"
+
         try {
-            var currentUrl = urlStr
-            var redirects = 0
-            var conn: HttpURLConnection
-            while (true) {
-                conn = URL(currentUrl).openConnection() as HttpURLConnection
-                conn.instanceFollowRedirects = false
-                conn.connectTimeout = 15000
-                conn.readTimeout = 30000
-                conn.requestMethod = "GET"
-                conn.setRequestProperty("User-Agent", "OmniVPN-Updater")
-                if (authToken.isNotBlank() && redirects == 0) {
-                    conn.setRequestProperty("Authorization", "Bearer $authToken")
-                }
-                val code = conn.responseCode
-                if (code in 301..308 && redirects < 6) {
-                    val loc = conn.getHeaderField("Location")
-                    conn.disconnect()
-                    if (!loc.isNullOrBlank()) {
-                        currentUrl = URL(URL(currentUrl), loc).toString()
-                        redirects++
-                        continue
+            for ((idx, cand) in candidates.withIndex()) {
+                if (updateCancelled.get()) break
+                var conn: HttpURLConnection? = null
+                try {
+                    onDispatchWebEvent(
+                        "omni-update-progress",
+                        JSONObject()
+                            .put("percent", 0)
+                            .put("downloadedBytes", 0L)
+                            .put("totalBytes", expectedSize)
+                            .put("speedBytesPerSec", 0L)
+                            .put("stage", "正在通过${cand.label}连接...")
+                            .put("route", cand.label)
+                            .toString(),
+                    )
+                    AndroidCoreEngine.appendLog("[更新] 尝试线路(${idx + 1}/${candidates.size}): ${cand.label}")
+
+                    var currentUrl = cand.url
+                    var redirects = 0
+                    while (true) {
+                        if (updateCancelled.get()) throw InterruptedIOException("用户已取消下载")
+                        val c = openPossiblyProxiedConnection(currentUrl, cand.useProxy)
+                        conn = c
+                        activeUpdateConn = c
+                        c.instanceFollowRedirects = false
+                        c.connectTimeout = 12000
+                        c.readTimeout = 20000
+                        c.requestMethod = "GET"
+                        c.setRequestProperty("User-Agent", "OmniVPN-Updater/1.0.2")
+                        c.setRequestProperty("Accept", "*/*")
+                        if (authToken.isNotBlank() && redirects == 0) {
+                            c.setRequestProperty("Authorization", "Bearer $authToken")
+                        }
+                        val code = c.responseCode
+                        if (code in 301..308 && redirects < 8) {
+                            val loc = c.getHeaderField("Location")
+                            c.disconnect()
+                            if (!loc.isNullOrBlank()) {
+                                currentUrl = URL(URL(currentUrl), loc).toString()
+                                redirects++
+                                continue
+                            }
+                        }
+                        break
                     }
+
+                    val activeConn = conn ?: throw IllegalStateException("连接未建立")
+                    val code = activeConn.responseCode
+                    if (code !in 200..299) {
+                        throw IllegalStateException("HTTP $code")
+                    }
+                    val contentType = (activeConn.contentType ?: "").lowercase()
+                    if (contentType.contains("text/html")) {
+                        throw IllegalStateException("返回了网页而非 APK 安装包")
+                    }
+
+                    val contentLen = activeConn.contentLengthLong
+                    val effectiveTotal = if (contentLen > 0L) contentLen else expectedSize
+                    runCatching { if (tmpFile.exists()) tmpFile.delete() }
+
+                    var downloaded = 0L
+                    var lastPct = -1
+                    var lastEmitMs = 0L
+                    var lastSpeedBytes = 0L
+                    var lastSpeedMs = System.currentTimeMillis()
+                    var currentSpeedBps = 0L
+
+                    activeConn.inputStream.use { input ->
+                        FileOutputStream(tmpFile).use { output ->
+                            val buf = ByteArray(32 * 1024)
+                            while (true) {
+                                if (updateCancelled.get()) throw InterruptedIOException("用户已取消下载")
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                output.write(buf, 0, read)
+                                downloaded += read
+
+                                val now = System.currentTimeMillis()
+                                val pct = if (effectiveTotal > 0L) {
+                                    ((downloaded * 100L) / effectiveTotal).toInt().coerceIn(0, 99)
+                                } else {
+                                    0
+                                }
+                                if (pct != lastPct || (now - lastEmitMs) >= 300L) {
+                                    val dt = (now - lastSpeedMs).coerceAtLeast(1L)
+                                    if (dt >= 250L) {
+                                        currentSpeedBps = ((downloaded - lastSpeedBytes) * 1000L) / dt
+                                        lastSpeedBytes = downloaded
+                                        lastSpeedMs = now
+                                    }
+                                    lastPct = pct
+                                    lastEmitMs = now
+                                    onDispatchWebEvent(
+                                        "omni-update-progress",
+                                        JSONObject()
+                                            .put("percent", pct)
+                                            .put("downloadedBytes", downloaded)
+                                            .put("totalBytes", effectiveTotal)
+                                            .put("speedBytesPerSec", currentSpeedBps)
+                                            .put("stage", "正在通过${cand.label}下载")
+                                            .put("route", cand.label)
+                                            .toString(),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (downloaded < 100_000L) {
+                        throw IllegalStateException("安装包体积异常（仅 $downloaded 字节）")
+                    }
+                    if (contentLen > 0L && downloaded < (contentLen * 95L) / 100L) {
+                        throw IllegalStateException("下载中断不完整（$downloaded / $contentLen 字节）")
+                    }
+
+                    if (targetFile.exists()) targetFile.delete()
+                    if (!tmpFile.renameTo(targetFile)) {
+                        tmpFile.copyTo(targetFile, overwrite = true)
+                        tmpFile.delete()
+                    }
+                    succeeded = true
+                    AndroidCoreEngine.appendLog("[更新] 安装包下载完成(${cand.label}): ${targetFile.length()} 字节")
+                    break
+                } catch (e: Exception) {
+                    runCatching { tmpFile.delete() }
+                    lastErr = "${cand.label}: ${e.message ?: e.javaClass.simpleName}"
+                    AndroidCoreEngine.appendLog("[更新] $lastErr")
+                    if (updateCancelled.get()) break
+                    if (idx + 1 < candidates.size) {
+                        onDispatchWebEvent(
+                            "omni-update-progress",
+                            JSONObject()
+                                .put("percent", 0)
+                                .put("downloadedBytes", 0L)
+                                .put("totalBytes", expectedSize)
+                                .put("speedBytesPerSec", 0L)
+                                .put("stage", "${cand.label}失败，正在自动切换下一线路...")
+                                .put("route", cand.label)
+                                .toString(),
+                        )
+                    }
+                } finally {
+                    runCatching { conn?.disconnect() }
+                    activeUpdateConn = null
                 }
-                break
             }
 
-            if (conn.responseCode !in 200..299) {
+            if (updateCancelled.get()) {
+                runCatching { tmpFile.delete() }
                 onDispatchWebEvent(
                     "omni-update-error",
-                    JSONObject().put("message", "下载失败: HTTP ${conn.responseCode}").toString(),
+                    JSONObject().put("message", "已取消下载").put("cancelled", true).toString(),
                 )
-                conn.disconnect()
                 return
             }
 
-            val total = conn.contentLengthLong
-            val updateDir = File(activity.cacheDir, "updates").apply { mkdirs() }
-            val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            val targetFile = File(updateDir, if (safeName.endsWith(".apk")) safeName else "$safeName.apk")
-
-            conn.inputStream.use { input ->
-                FileOutputStream(targetFile).use { output ->
-                    val buf = ByteArray(16 * 1024)
-                    var downloaded = 0L
-                    var lastPct = -1
-                    while (true) {
-                        val read = input.read(buf)
-                        if (read <= 0) break
-                        output.write(buf, 0, read)
-                        downloaded += read
-                        val pct = if (total > 0) ((downloaded * 100) / total).toInt().coerceIn(0, 100) else 0
-                        if (pct != lastPct) {
-                            lastPct = pct
-                            onDispatchWebEvent(
-                                "omni-update-progress",
-                                JSONObject()
-                                    .put("percent", pct)
-                                    .put("downloadedBytes", downloaded)
-                                    .put("totalBytes", total)
-                                    .toString(),
-                            )
-                        }
-                    }
-                }
+            if (!succeeded) {
+                onDispatchWebEvent(
+                    "omni-update-error",
+                    JSONObject()
+                        .put("message", "所有线路均下载失败（$lastErr）。建议先连接 VPN 或在下方填写镜像前缀后重试")
+                        .toString(),
+                )
+                return
             }
-            conn.disconnect()
 
+            val finalSize = targetFile.length()
             onDispatchWebEvent(
                 "omni-update-progress",
-                JSONObject().put("percent", 100).put("downloadedBytes", targetFile.length()).put("totalBytes", targetFile.length()).toString(),
+                JSONObject()
+                    .put("percent", 100)
+                    .put("downloadedBytes", finalSize)
+                    .put("totalBytes", finalSize)
+                    .put("speedBytesPerSec", 0L)
+                    .put("stage", "下载完成，正在调起系统安装器...")
+                    .toString(),
             )
-
-            // 使用 FileProvider 直接在应用内拉起系统包安装器（不跳浏览器）
-            val apkUri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", targetFile)
-            val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(apkUri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            activity.runOnUiThread {
-                runCatching { activity.startActivity(installIntent) }
-            }
+            installApkFile(targetFile)
         } catch (e: Exception) {
             onDispatchWebEvent(
                 "omni-update-error",
                 JSONObject().put("message", e.message ?: e.toString()).toString(),
             )
+        } finally {
+            activeUpdateConn = null
+        }
+    }
+
+    private fun installApkFile(targetFile: File) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.packageManager.canRequestPackageInstalls()) {
+            pendingInstallApk = targetFile
+            val finalSize = targetFile.length()
+            onDispatchWebEvent(
+                "omni-update-progress",
+                JSONObject()
+                    .put("percent", 100)
+                    .put("downloadedBytes", finalSize)
+                    .put("totalBytes", finalSize)
+                    .put("stage", "请授权「安装未知应用」，返回后自动继续安装")
+                    .toString(),
+            )
+            val permIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${activity.packageName}"),
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            activity.runOnUiThread {
+                runCatching { activity.startActivity(permIntent) }
+            }
+            return
+        }
+        launchApkInstaller(targetFile)
+    }
+
+    private fun launchApkInstaller(targetFile: File) {
+        val apkUri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", targetFile)
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(apkUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        activity.runOnUiThread {
+            runCatching { activity.startActivity(installIntent) }
+        }
+    }
+
+    /** 用户授权「安装未知应用」后返回 App 时自动续接拉起系统安装器 */
+    fun tryResumePendingInstall() {
+        val apk = pendingInstallApk ?: return
+        if (!apk.exists()) {
+            pendingInstallApk = null
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || activity.packageManager.canRequestPackageInstalls()) {
+            pendingInstallApk = null
+            launchApkInstaller(apk)
         }
     }
 
@@ -705,7 +919,7 @@ class OmniJsBridge(
             conn.connectTimeout = timeoutMs
             conn.readTimeout = timeoutMs
             conn.requestMethod = "GET"
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) OmniVPN/1.0.0")
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) OmniVPN/1.0.2")
             val code = conn.responseCode
             val ms = maxOf(1, (System.currentTimeMillis() - start).toInt())
             out.put("ok", code in 200..399)

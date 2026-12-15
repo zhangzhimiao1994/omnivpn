@@ -141,6 +141,7 @@ export interface PlatformBridge {
   // 应用内 GitHub 自动更新（零浏览器跳转）
   checkAppUpdate(): Promise<AppUpdateInfo>;
   downloadAndInstallUpdate(info: AppUpdateInfo): Promise<{ ok: boolean; message: string }>;
+  cancelUpdateDownload?(): Promise<void>;
   onUpdateProgress?(cb: (progress: UpdateDownloadProgress) => void): () => void;
 
   // HTTPS MITM 去广告与正文重写代理

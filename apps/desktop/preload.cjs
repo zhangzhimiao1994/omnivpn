@@ -85,6 +85,7 @@ const bridge = {
   syncPull: () => ipcRenderer.invoke('omni:syncPull'),
   checkAppUpdate: () => ipcRenderer.invoke('omni:checkAppUpdate'),
   downloadAndInstallUpdate: (info) => ipcRenderer.invoke('omni:downloadAndInstallUpdate', info),
+  cancelUpdateDownload: () => ipcRenderer.invoke('omni:cancelUpdateDownload'),
   onUpdateProgress: (cb) => {
     const handler = (_evt, p) => cb(p);
     ipcRenderer.on('omni:update-progress', handler);

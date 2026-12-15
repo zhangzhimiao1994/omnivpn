@@ -203,11 +203,30 @@ jobs:
             chmod +x "apps/android/app/src/main/jniLibs/${ABI}/libsingbox.so"
           done
           ls -lh apps/android/app/libs/ apps/android/app/src/main/jniLibs/*/libsingbox.so
+      - name: Decode Android release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "ERROR: ANDROID_KEYSTORE_BASE64 secret is missing!"
+            exit 1
+          fi
+          KS_PATH="${RUNNER_TEMP}/omnivpn-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS_PATH"
+          test -s "$KS_PATH"
+          echo "ANDROID_KEYSTORE_PATH=${KS_PATH}" >> "$GITHUB_ENV"
       - name: Build Android APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           TAG="${{ inputs.tag || github.ref_name }}"
           VER="${TAG#v}"
           gradle -p apps/android assembleRelease --no-daemon
+          CERT_INFO=$(keytool -printcert -jarfile apps/android/app/build/outputs/apk/release/app-release.apk)
+          echo "$CERT_INFO"
+          echo "$CERT_INFO" | grep -q "CN=OmniVPN"
           mkdir -p android-dist
           cp apps/android/app/build/outputs/apk/release/app-release.apk "android-dist/OmniVPN-${VER}-android.apk"
       - uses: actions/upload-artifact@v4

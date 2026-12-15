@@ -1183,11 +1183,30 @@ function createLocalCoreBridge(): PlatformBridge {
         let body = '';
         let status = 0;
         if (window.omniAndroidBridge) {
-          const res = await androidAsyncInvoke<{ ok: boolean; status?: number; body?: string; error?: string }>(
+          let res = await androidAsyncInvoke<{ ok: boolean; status?: number; body?: string; error?: string }>(
             'httpFetchAsync',
-            { url: apiUrl, userAgent: 'OmniVPN-Updater', authToken: cfg.githubToken || '', connectTimeoutMs: 4500 },
-            7000,
+            {
+              url: apiUrl,
+              userAgent: 'OmniVPN-Updater/1.0.2',
+              authToken: cfg.githubToken || '',
+              connectTimeoutMs: 6000,
+              useLocalProxy: true,
+            },
+            10000,
           );
+          if (!res.ok || !res.body) {
+            res = await androidAsyncInvoke<{ ok: boolean; status?: number; body?: string; error?: string }>(
+              'httpFetchAsync',
+              {
+                url: apiUrl,
+                userAgent: 'OmniVPN-Updater/1.0.2',
+                authToken: cfg.githubToken || '',
+                connectTimeoutMs: 6000,
+                useLocalProxy: false,
+              },
+              10000,
+            );
+          }
           status = res.status || 0;
           if (!res.ok || !res.body) {
             const hint = status === 404 ? '（私有仓库需填写 GitHub Token；公开库留空即可）' : '';
@@ -1235,12 +1254,19 @@ function createLocalCoreBridge(): PlatformBridge {
               url: info.downloadUrl,
               fileName: info.assetName,
               authToken: state.settings.updater?.githubToken || '',
+              expectedSize: info.assetSize || 0,
+              mirrorPrefix: state.settings.updater?.mirrorPrefix || '',
             }),
           ),
         ) as { ok: boolean; message?: string; error?: string };
         return { ok: res.ok, message: res.message || res.error || '已触发应用内下载安装' };
       }
       return { ok: false, message: '请在桌面端或 Android 客户端中使用应用内自动安装' };
+    },
+    cancelUpdateDownload: async () => {
+      if (window.omniAndroidBridge) {
+        window.omniAndroidBridge.invoke('cancelUpdateDownload', '{}');
+      }
     },
     onUpdateProgress: (cb: (p: UpdateDownloadProgress) => void) => {
       const handler = (evt: Event) => {

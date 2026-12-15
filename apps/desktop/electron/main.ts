@@ -58,7 +58,11 @@ import {
   tailscaleToggle,
 } from './tailscale.js';
 import { OmniTray } from './tray.js';
-import { checkDesktopUpdate, downloadAndInstallDesktopUpdate } from './updater.js';
+import {
+  cancelDesktopUpdateDownload,
+  checkDesktopUpdate,
+  downloadAndInstallDesktopUpdate,
+} from './updater.js';
 
 const appRoot = app.getAppPath();
 const dataDir = app.isPackaged
@@ -867,6 +871,9 @@ function registerIpc(): void {
       onProgress: (p) => mainWindow?.webContents.send('omni:update-progress', p),
     }),
   );
+  ipcMain.handle('omni:cancelUpdateDownload', () => {
+    cancelDesktopUpdateDownload();
+  });
 
   // HTTPS MITM 去广告与正文重写代理
   ipcMain.handle('omni:getMitmStatus', () => mitmEngine.getStatus());

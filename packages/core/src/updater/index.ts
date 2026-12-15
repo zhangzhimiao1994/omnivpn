@@ -4,7 +4,12 @@
  */
 import type { PlatformOS } from '../types/index.js';
 
-export const APP_VERSION = '1.0.1';
+export const APP_VERSION = '1.0.2';
+
+export const DEFAULT_GITHUB_MIRRORS = [
+  'https://ghfast.top/',
+  'https://gh-proxy.com/',
+] as const;
 
 export interface UpdaterConfig {
   enabled: boolean;
@@ -35,6 +40,9 @@ export interface UpdateDownloadProgress {
   percent: number;
   downloadedBytes: number;
   totalBytes: number;
+  speedBytesPerSec?: number;
+  stage?: string;
+  route?: string;
 }
 
 /** Semver 版本号比较：a > b 返回 1，a < b 返回 -1，相等返回 0 */
@@ -87,6 +95,46 @@ export function buildUpdateDownloadUrl(rawUrl: string, mirrorPrefix?: string): s
   const prefix = (mirrorPrefix || '').trim();
   if (!prefix) return rawUrl;
   return `${prefix.replace(/\/$/, '')}/${rawUrl}`;
+}
+
+/** 生成按优先级排序的多线路更新候选地址（自定义镜像 / GitHub 直连 / 内置加速镜像） */
+export function buildUpdateCandidateUrls(
+  rawUrl: string,
+  mirrorPrefix?: string,
+): Array<{ url: string; label: string; isMirror: boolean }> {
+  const trimmed = rawUrl.trim();
+  const candidates: Array<{ url: string; label: string; isMirror: boolean }> = [];
+  const seen = new Set<string>();
+  const add = (url: string, label: string, isMirror: boolean) => {
+    if (!url || seen.has(url)) return;
+    seen.add(url);
+    candidates.push({ url, label, isMirror });
+  };
+
+  const ghIdx = trimmed.indexOf('https://github.com/');
+  const pureGithubUrl = ghIdx >= 0 ? trimmed.slice(ghIdx) : '';
+  const prefix = (mirrorPrefix || '').trim();
+
+  if (prefix) {
+    const withPrefix = trimmed.startsWith(prefix.replace(/\/$/, ''))
+      ? trimmed
+      : buildUpdateDownloadUrl(pureGithubUrl || trimmed, prefix);
+    add(withPrefix, '自定义镜像', true);
+  }
+
+  add(pureGithubUrl || trimmed, 'GitHub 直连', false);
+
+  if (pureGithubUrl) {
+    for (const mirror of DEFAULT_GITHUB_MIRRORS) {
+      let host: string = mirror;
+      try {
+        host = new URL(mirror).hostname;
+      } catch { /* ignore */ }
+      add(`${mirror.replace(/\/$/, '')}/${pureGithubUrl}`, `加速镜像 ${host}`, true);
+    }
+  }
+
+  return candidates;
 }
 
 /** 解析 GitHub Releases API JSON 为标准 AppUpdateInfo */

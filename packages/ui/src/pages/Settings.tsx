@@ -11,6 +11,7 @@ interface Props {
   settings: AppSettings;
   updateInfo: AppUpdateInfo | null;
   updateProgress: UpdateDownloadProgress | null;
+  updateError?: string | null;
   checkingUpdate: boolean;
   installingUpdate: boolean;
   onSave: (settings: AppSettings) => void;
@@ -18,12 +19,14 @@ interface Props {
   onImportBackup: (json: string) => Promise<void>;
   onCheckUpdate: () => Promise<void>;
   onInstallUpdate: (info: AppUpdateInfo) => Promise<void>;
+  onCancelUpdate?: () => Promise<void>;
 }
 
 export const Settings: React.FC<Props> = ({
   settings,
   updateInfo,
   updateProgress,
+  updateError,
   checkingUpdate,
   installingUpdate,
   onSave,
@@ -31,6 +34,7 @@ export const Settings: React.FC<Props> = ({
   onImportBackup,
   onCheckUpdate,
   onInstallUpdate,
+  onCancelUpdate,
 }) => {
   const [hostDomain, setHostDomain] = useState('');
   const [hostIp, setHostIp] = useState('');
@@ -353,6 +357,14 @@ export const Settings: React.FC<Props> = ({
                 {installingUpdate ? '应用内下载中...' : `应用内下载安装 v${updateInfo.latestVersion}`}
               </button>
             )}
+            {installingUpdate && onCancelUpdate && (
+              <button
+                onClick={() => onCancelUpdate()}
+                className="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 font-medium"
+              >
+                取消下载
+              </button>
+            )}
           </div>
         </div>
 
@@ -406,8 +418,14 @@ export const Settings: React.FC<Props> = ({
 
         {updateProgress && (
           <div className="space-y-1.5 bg-slate-950/80 border border-cyan-500/30 rounded-xl p-3">
-            <div className="flex items-center justify-between text-[11px] text-cyan-300">
-              <span>应用内下载进度：{updateProgress.percent}%</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-cyan-300">
+              <span>
+                {updateProgress.stage || '应用内下载进度'}
+                {updateProgress.percent > 0 ? `：${updateProgress.percent}%` : '（连接中...）'}
+                {updateProgress.speedBytesPerSec && updateProgress.speedBytesPerSec > 0
+                  ? ` · ${formatBytes(updateProgress.speedBytesPerSec)}/s`
+                  : ''}
+              </span>
               <span>
                 {formatBytes(updateProgress.downloadedBytes)}
                 {updateProgress.totalBytes > 0 ? ` / ${formatBytes(updateProgress.totalBytes)}` : ''}
@@ -415,10 +433,22 @@ export const Settings: React.FC<Props> = ({
             </div>
             <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
               <div
-                className="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all"
-                style={{ width: `${updateProgress.percent}%` }}
+                className={`h-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all ${
+                  installingUpdate && updateProgress.percent === 0 ? 'w-1/3 animate-pulse' : ''
+                }`}
+                style={
+                  installingUpdate && updateProgress.percent === 0
+                    ? undefined
+                    : { width: `${updateProgress.percent}%` }
+                }
               />
             </div>
+          </div>
+        )}
+
+        {updateError && (
+          <div className="text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2">
+            {updateError}
           </div>
         )}
 
