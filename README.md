@@ -81,9 +81,9 @@ flowchart TB
 前往 [GitHub Releases](https://github.com/zhangzhimiao1994/omnivpn/releases/latest) 下载对应平台安装包：
 
 - **Windows**：`OmniVPN-Setup-*-win-x64.exe`（安装版） / `OmniVPN-Portable-*-win-x64.exe`（便携版）
-- **macOS**：`OmniVPN-*-mac-arm64.dmg`（Apple Silicon） / `OmniVPN-*-mac-x64.dmg`（Intel）
+- **macOS**：`OmniVPN-*-mac-arm64.dmg`（Apple Silicon） / `OmniVPN-*-mac-x64.dmg`（Intel）；若首次打开提示「已损坏」，拖入应用程序后执行 `xattr -cr /Applications/OmniVPN.app`（或右键运行 DMG 内的 `Fix-macOS-Damaged.command`）即可
 - **Linux**：`OmniVPN-*-linux-x86_64.AppImage` / `OmniVPN-*-linux-amd64.deb`
-- **Android**：`OmniVPN-*-android.apk`
+- **Android**：`OmniVPN-*-android-arm64.apk`（主流 64 位手机推荐，约 28MB） / `OmniVPN-*-android.apk`（全架构通用版）
 - **服务端 / 软路由**：`omnivpn-linux-daemon-*.tar.gz`、`omnivpn-sync-server-*.tar.gz`
 
 ### 方式二：Docker Compose 一键部署 Linux 面板 + 加密同步服

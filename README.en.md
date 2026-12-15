@@ -35,8 +35,13 @@ Download installers and APKs from [GitHub Releases](https://github.com/zhangzhim
 - **Windows**: `OmniVPN-Setup-*-win-x64.exe` / `OmniVPN-Portable-*-win-x64.exe`
 - **macOS**: `OmniVPN-*-mac-arm64.dmg` (Apple Silicon) / `OmniVPN-*-mac-x64.dmg` (Intel)
 - **Linux**: `OmniVPN-*-linux-x86_64.AppImage` / `OmniVPN-*-linux-amd64.deb`
-- **Android**: `OmniVPN-*-android.apk`
+- **Android**: `OmniVPN-*-android-arm64.apk` (recommended for 64-bit phones, ~28 MB) / `OmniVPN-*-android.apk` (universal)
 - **Server / Router**: `omnivpn-linux-daemon-*.tar.gz`, `omnivpn-sync-server-*.tar.gz`
+
+> **macOS Gatekeeper notice**: Open-source builds are ad-hoc signed without a paid Apple Developer ID. If macOS shows `"OmniVPN" is damaged and can't be opened`, drag `OmniVPN.app` to `Applications` and either double-click `Fix-macOS-Damaged.command` inside the DMG or run:
+> ```bash
+> xattr -cr /Applications/OmniVPN.app
+> ```
 
 ## One-Command Docker Compose (Linux Daemon + Sync Server)
 

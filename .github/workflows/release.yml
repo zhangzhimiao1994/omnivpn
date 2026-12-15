@@ -96,6 +96,7 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: |
+          chmod +x apps/desktop/scripts/Fix-macOS-Damaged.command
           mkdir -p apps/desktop/resources/cores/rules
           curl -fSL "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs" -o apps/desktop/resources/cores/rules/geosite-cn.srs
           curl -fSL "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs" -o apps/desktop/resources/cores/rules/geoip-cn.srs
@@ -301,6 +302,11 @@ jobs:
           | Linux / NAS 服务端 | \`omnivpn-linux-daemon-${TAG}.tar.gz\` | 无头守护进程与 Web 控制台 |
           | 加密同步服务端 | \`omnivpn-sync-server-${TAG}.tar.gz\` | 自建同步中枢 |
 
+          > **macOS 首次打开提示「已损坏，无法打开」解决方法**：开源免费版尚未购买 Apple 开发者公证证书，macOS Gatekeeper 会拦截从浏览器或微信下载的未公证应用（并非文件损坏）。将 \`OmniVPN.app\` 拖入「应用程序」后，在终端执行一行命令即可正常打开（也可右键打开 DMG 内的 \`Fix-macOS-Damaged.command\`）：
+          > \`\`\`bash
+          > xattr -cr /Applications/OmniVPN.app
+          > \`\`\`
+          >
           > iOS (\`.ipa\`) 与 HarmonyOS NEXT (\`.hap\`) 受开发者证书签名限制，需在本地打开 \`apps/ios\`（运行 \`scripts/fetch-libbox.sh\`）或 \`apps/harmonyos\`（运行 \`scripts/fetch-harmony-core.sh\`）签名编译。
 
           完整变更说明见 [CHANGELOG.md](https://github.com/zhangzhimiao1994/omnivpn/blob/main/CHANGELOG.md)，校验请核对 \`SHA256SUMS.txt\`。
