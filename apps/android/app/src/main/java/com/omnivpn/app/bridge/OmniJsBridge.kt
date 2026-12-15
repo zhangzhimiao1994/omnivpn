@@ -245,8 +245,8 @@ class OmniJsBridge(
 
             "getAppVersion" -> {
                 val ver = runCatching {
-                    activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "1.0.2"
-                }.getOrDefault("1.0.2")
+                    activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "1.0.3"
+                }.getOrDefault("1.0.3")
                 JSONObject().put("ok", true).put("version", ver).toString()
             }
 
@@ -485,7 +485,7 @@ class OmniJsBridge(
             conn.readTimeout = (connectTimeoutMs + 5000).coerceIn(4000, 20000)
             val upper = methodName.uppercase()
             conn.requestMethod = if (upper == "PATCH") "POST" else upper
-            conn.setRequestProperty("User-Agent", "OmniVPN-Sync/1.0.2")
+            conn.setRequestProperty("User-Agent", "OmniVPN-Sync/1.0.3")
             if (headersObj != null) {
                 val keys = headersObj.keys()
                 while (keys.hasNext()) {
@@ -696,7 +696,7 @@ class OmniJsBridge(
                         c.connectTimeout = 12000
                         c.readTimeout = 20000
                         c.requestMethod = "GET"
-                        c.setRequestProperty("User-Agent", "OmniVPN-Updater/1.0.2")
+                        c.setRequestProperty("User-Agent", "OmniVPN-Updater/1.0.3")
                         c.setRequestProperty("Accept", "*/*")
                         if (authToken.isNotBlank() && redirects == 0) {
                             c.setRequestProperty("Authorization", "Bearer $authToken")
@@ -932,7 +932,7 @@ class OmniJsBridge(
             conn.connectTimeout = timeoutMs
             conn.readTimeout = timeoutMs
             conn.requestMethod = "GET"
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) OmniVPN/1.0.2")
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) OmniVPN/1.0.3")
             val code = conn.responseCode
             val ms = maxOf(1, (System.currentTimeMillis() - start).toInt())
             out.put("ok", code in 200..399)

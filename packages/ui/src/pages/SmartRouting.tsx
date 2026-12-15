@@ -2,7 +2,7 @@
  * 智能分流、去广告重写、分应用代理与无感故障切换中心
  */
 import React, { useEffect, useState } from 'react';
-import { Code2, Download, KeyRound, Plus, Power, ShieldBan, Split, Trash2, Zap } from 'lucide-react';
+import { Code2, Download, KeyRound, Plus, Power, Search, ShieldBan, ShieldCheck, Split, Trash2, Zap } from 'lucide-react';
 import type {
   AdblockRewriteRule,
   AppSettings,
@@ -13,7 +13,13 @@ import type {
   RuleMatchType,
   ScenarioProfile,
 } from '@omnivpn/core';
-import { DEFAULT_OVERRIDE_TEMPLATE, generateId } from '@omnivpn/core';
+import {
+  CHINA_BYPASS_ANDROID_PACKAGES,
+  DEFAULT_OVERRIDE_TEMPLATE,
+  generateId,
+  resolveScenarioNodes,
+  simulateRouteDecision,
+} from '@omnivpn/core';
 
 interface Props {
   state: AppStateSnapshot;
@@ -54,6 +60,17 @@ export const SmartRouting: React.FC<Props> = ({
   const [appSearch, setAppSearch] = useState('');
   const [showSystemApps, setShowSystemApps] = useState(false);
   const [loadingApps, setLoadingApps] = useState(false);
+  const [testTarget, setTestTarget] = useState('weixin.qq.com');
+
+  const simResult = testTarget.trim()
+    ? simulateRouteDecision(testTarget, {
+        rules: state.rules,
+        scenarios: state.scenarios,
+        nodes: state.nodes,
+        settings: state.settings,
+      })
+    : null;
+  const routingStrategy = state.settings.routingStrategy || 'cn-direct';
 
   useEffect(() => {
     onGetMitmStatus().then(setMitmStatus).catch(() => {});
@@ -150,13 +167,134 @@ export const SmartRouting: React.FC<Props> = ({
       <div>
         <h1 className="text-xl font-bold">智能分流与规则中心</h1>
         <p className="text-xs text-slate-400">
-          融合 Clash 策略组 + Surge/圈X 重写去广告 + 安卓/鸿蒙分应用代理 + 无感故障秒切
+          按场景自动分流到不同最优节点 + 国内/微信零延迟直连 + 官方 GeoIP/GeoSite 规则集 + 修改规则自动热重载
         </p>
+      </div>
+
+      {/* 智能分流总控条：策略模式 + 核心开关 */}
+      <div className="glass-card p-4 space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="font-semibold text-sm text-cyan-300 flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4" />
+              智能分流策略引擎
+            </div>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              {routingStrategy === 'cn-direct'
+                ? '国内直连白名单：微信、国内站点、国内 IP 与 Apple/Steam 国内 CDN 直连，其余海外网站自动走代理'
+                : '仅海外走代理（极速省流）：仅海外场景与已知海外规则集走代理，其余国内/小众站点全部原生直连'}
+            </p>
+          </div>
+          <div className="inline-flex bg-slate-950 p-1 rounded-xl border border-slate-800">
+            <button
+              onClick={() => onSaveSettings({ ...state.settings, routingStrategy: 'cn-direct' })}
+              className={`px-3 py-1.5 rounded-lg font-medium transition ${
+                routingStrategy === 'cn-direct'
+                  ? 'bg-cyan-500 text-slate-950'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              国内直连白名单（推荐）
+            </button>
+            <button
+              onClick={() => onSaveSettings({ ...state.settings, routingStrategy: 'gfw-proxy' })}
+              className={`px-3 py-1.5 rounded-lg font-medium transition ${
+                routingStrategy === 'gfw-proxy'
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              仅海外走代理（极速省流）
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2.5 pt-2 border-t border-slate-800/80">
+          <label className="flex items-center gap-2 bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={state.settings.bypassChinaApps ?? true}
+              onChange={(e) => onSaveSettings({ ...state.settings, bypassChinaApps: e.target.checked })}
+              className="accent-emerald-400"
+            />
+            <span>微信 / 支付宝 / 淘宝等 35 款国内 App 自动绕过（Android 0ms 原生直连）</span>
+          </label>
+          <label className="flex items-center gap-2 bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={state.settings.adblockEnabled}
+              onChange={(e) => onSaveSettings({ ...state.settings, adblockEnabled: e.target.checked })}
+              className="accent-rose-400"
+            />
+            <span>广告与追踪域名拦截（geosite-ads）</span>
+          </label>
+          <label className="flex items-center gap-2 bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={state.settings.sniffing ?? true}
+              onChange={(e) => onSaveSettings({ ...state.settings, sniffing: e.target.checked })}
+              className="accent-cyan-400"
+            />
+            <span>协议域名嗅探（300ms 快速超时不卡微信）</span>
+          </label>
+        </div>
+      </div>
+
+      {/* 实时分流命中测试器 */}
+      <div className="glass-card p-4 space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="font-semibold text-sm flex items-center gap-1.5">
+            <Search className="w-4 h-4 text-cyan-400" />
+            分流命中测试器（实时验证任意域名 / IP 会走直连还是哪个节点）
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {['weixin.qq.com', '101.226.142.171', 'chatgpt.com', 'netflix.com', 'taobao.com', 'google.com'].map((sample) => (
+              <button
+                key={sample}
+                onClick={() => setTestTarget(sample)}
+                className={`px-2 py-0.5 rounded-md font-mono text-[11px] border transition ${
+                  testTarget === sample
+                    ? 'bg-cyan-500/20 border-cyan-500/40 text-cyan-300'
+                    : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {sample}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            value={testTarget}
+            onChange={(e) => setTestTarget(e.target.value)}
+            placeholder="输入任意域名、网址或 IPv4（例如 weixin.qq.com / 101.226.142.171 / chatgpt.com）"
+            className="flex-1 min-w-[220px] bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 font-mono"
+          />
+          {simResult && (
+            <div
+              className={`flex items-center gap-2 px-3 py-2 rounded-xl border ${
+                simResult.target === 'DIRECT'
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                  : simResult.target === 'REJECT'
+                    ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                    : 'bg-cyan-500/15 border-cyan-500/40 text-cyan-200'
+              }`}
+            >
+              <span className="font-bold">{simResult.outboundLabel}</span>
+              <span className="text-[11px] opacity-80">· 命中：{simResult.matchedBy}</span>
+            </div>
+          )}
+        </div>
+        {simResult && (
+          <div className="text-[11px] text-slate-400">{simResult.reason}</div>
+        )}
       </div>
 
       {/* 场景分流卡片 */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-        {state.scenarios.map((sc) => (
+        {state.scenarios.map((sc) => {
+          const autoPicked = sc.strategy === 'auto-best' && !sc.targetNodeId ? resolveScenarioNodes(sc, state.nodes)[0] : undefined;
+          return (
           <div key={sc.id} className="glass-card p-4 space-y-3">
             <div className="flex items-start justify-between gap-2">
               <div>
@@ -179,6 +317,21 @@ export const SmartRouting: React.FC<Props> = ({
                 className="accent-cyan-400 mt-1"
               />
             </div>
+
+            {sc.strategy === 'auto-best' && !sc.targetNodeId && (
+              <div className="text-[11px] px-2.5 py-1.5 rounded-lg bg-slate-950/70 border border-slate-800/80 text-slate-300">
+                {autoPicked ? (
+                  <span>
+                    当前自动优选：<strong className="text-cyan-300">{autoPicked.emoji || ''} {autoPicked.name}</strong>
+                    {autoPicked.metrics?.latencyMs && autoPicked.metrics.latencyMs > 0 ? ` · ${autoPicked.metrics.latencyMs}ms` : ''}
+                  </span>
+                ) : (
+                  <span className="text-amber-300/90">
+                    暂无匹配优选节点（如 AI 需非香港节点），将回退主代理
+                  </span>
+                )}
+              </div>
+            )}
 
             <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-800/80">
               <span className="text-slate-400">内置 {sc.rules.length} 条规则</span>
@@ -210,7 +363,8 @@ export const SmartRouting: React.FC<Props> = ({
               )}
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* 无感故障切换配置 */}
@@ -508,13 +662,27 @@ export const SmartRouting: React.FC<Props> = ({
           {typeof window !== 'undefined' && window.omniAndroidBridge && (
             <div className="pt-2 border-t border-slate-800/80 space-y-2 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <button
-                  disabled={loadingApps}
-                  onClick={loadAndroidApps}
-                  className="px-3 py-1.5 rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-500/30"
-                >
-                  {loadingApps ? '正在读取手机应用...' : installedApps.length > 0 ? `刷新应用列表 (${installedApps.length})` : '从手机已安装应用勾选'}
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    disabled={loadingApps}
+                    onClick={loadAndroidApps}
+                    className="px-3 py-1.5 rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-500/30"
+                  >
+                    {loadingApps ? '正在读取手机应用...' : installedApps.length > 0 ? `刷新应用列表 (${installedApps.length})` : '从手机已安装应用勾选'}
+                  </button>
+                  <button
+                    onClick={() =>
+                      onSaveSettings({
+                        ...state.settings,
+                        perAppMode: 'blacklist',
+                        perAppList: Array.from(new Set([...state.settings.perAppList, ...CHINA_BYPASS_ANDROID_PACKAGES])),
+                      })
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                  >
+                    一键填入国内常用 App
+                  </button>
+                </div>
                 {installedApps.length > 0 && (
                   <label className="flex items-center gap-1.5 text-slate-400 cursor-pointer">
                     <input

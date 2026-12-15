@@ -407,17 +407,35 @@ object AndroidCoreEngine {
             )
             val ruleSets = route.optJSONArray("rule_set")
             if (ruleSets != null && ruleSets.length() > 0) {
-                dnsRules.put(
-                    JSONObject()
-                        .put("rule_set", JSONArray().put("geosite-cn"))
-                        .put("server", "local-dns"),
-                )
+                var hasCn = false
+                var hasNonCn = false
+                for (i in 0 until ruleSets.length()) {
+                    val tag = ruleSets.optJSONObject(i)?.optString("tag", "") ?: ""
+                    if (tag == "geosite-cn") hasCn = true
+                    if (tag == "geosite-geolocation-!cn") hasNonCn = true
+                }
+                if (hasCn) {
+                    dnsRules.put(
+                        JSONObject()
+                            .put("rule_set", JSONArray().put("geosite-cn"))
+                            .put("server", "local-dns"),
+                    )
+                }
+                if (hasNonCn) {
+                    dnsRules.put(
+                        JSONObject()
+                            .put("rule_set", JSONArray().put("geosite-geolocation-!cn"))
+                            .put("server", "remote-dns"),
+                    )
+                }
             }
+            val dnsFinal = if (route.optString("final", "PROXY") == "direct") "local-dns" else "remote-dns"
             val dns = JSONObject()
                 .put("strategy", "prefer_ipv4")
+                .put("independent_cache", true)
                 .put("servers", dnsServers)
                 .put("rules", dnsRules)
-                .put("final", "remote-dns")
+                .put("final", dnsFinal)
             root.put("dns", dns)
 
             // 4. 日志开启 info 级别便于排查

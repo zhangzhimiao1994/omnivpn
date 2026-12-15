@@ -4,7 +4,7 @@
  */
 import type { PlatformOS } from '../types/index.js';
 
-export const APP_VERSION = '1.0.2';
+export const APP_VERSION = '1.0.3';
 
 export const DEFAULT_GITHUB_MIRRORS = [
   'https://ghfast.top/',

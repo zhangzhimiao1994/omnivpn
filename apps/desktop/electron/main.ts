@@ -625,18 +625,40 @@ function registerIpc(): void {
     return report;
   });
 
-  ipcMain.handle('omni:saveProxyGroups', (_e, proxyGroups) => { store.save({ proxyGroups }); });
-  ipcMain.handle('omni:saveRules', (_e, rules) => { store.save({ rules }); });
-  ipcMain.handle('omni:saveScenarios', (_e, scenarios) => { store.save({ scenarios }); });
+  ipcMain.handle('omni:saveProxyGroups', async (_e, proxyGroups) => {
+    store.save({ proxyGroups });
+    if (runtimeStatus.connected) await doConnect();
+  });
+  ipcMain.handle('omni:saveRules', async (_e, rules) => {
+    store.save({ rules });
+    if (runtimeStatus.connected) await doConnect();
+  });
+  ipcMain.handle('omni:saveScenarios', async (_e, scenarios) => {
+    store.save({ scenarios });
+    if (runtimeStatus.connected) await doConnect();
+  });
   ipcMain.handle('omni:saveRewrites', (_e, rewrites) => { store.save({ rewrites }); });
   ipcMain.handle('omni:saveChains', (_e, chains) => { store.save({ chains }); });
-  ipcMain.handle('omni:saveOverrideScripts', (_e, overrideScripts: OverrideScript[]) => {
+  ipcMain.handle('omni:saveOverrideScripts', async (_e, overrideScripts: OverrideScript[]) => {
     store.save({ overrideScripts });
+    if (runtimeStatus.connected) await doConnect();
   });
-  ipcMain.handle('omni:saveSettings', (_e, settings: AppSettings) => {
+  ipcMain.handle('omni:saveSettings', async (_e, settings: AppSettings) => {
+    const prev = store.get().settings;
+    const needReload =
+      runtimeStatus.connected &&
+      (prev.routingStrategy !== settings.routingStrategy ||
+        prev.adblockEnabled !== settings.adblockEnabled ||
+        prev.sniffing !== settings.sniffing ||
+        prev.domesticDns !== settings.domesticDns ||
+        prev.remoteDns !== settings.remoteDns ||
+        prev.perAppMode !== settings.perAppMode ||
+        JSON.stringify(prev.perAppList) !== JSON.stringify(settings.perAppList) ||
+        prev.proxyMode !== settings.proxyMode);
     failoverManager.updateConfig(settings.failover);
     applyAutoStart(settings);
     store.save({ settings });
+    if (needReload) await doConnect();
     return settings;
   });
   ipcMain.handle('omni:exportFullBackup', () => JSON.stringify(store.get(), null, 2));

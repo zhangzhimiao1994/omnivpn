@@ -32,11 +32,13 @@ import {
   parseNodeUri,
   parseSubscriptionUserInfo,
   rankNodes,
+  resolveScenarioNodes,
   runSmartDiagnostics,
   runSubStorePipeline,
   runUnlockProbeSuite,
   sealPayload,
   signSubscriptionToken,
+  simulateRouteDecision,
   unsealPayload,
   validateChainProxy,
   verifySubscriptionToken,
@@ -623,5 +625,68 @@ rules:
     expect(limiter.allow('1.2.3.4', 2000).allowed).toBe(true);
     expect(limiter.allow('1.2.3.4', 3000).allowed).toBe(false);
     expect(limiter.allow('5.6.7.8', 3000).allowed).toBe(true);
+  });
+
+  it('智能分流：场景自动避开香港优选 AI 节点、微信域名与 IP 直连、双策略及 sing-box 规则集编译校验', () => {
+    const hkNode: UnifiedNode = {
+      id: 'hk1',
+      name: '🇭🇰 香港高速',
+      region: '香港',
+      protocol: 'vless',
+      server: 'hk.example.com',
+      port: 443,
+      metrics: { latencyMs: 38, unlockedServices: ['YouTube'] },
+    };
+    const usNode: UnifiedNode = {
+      id: 'us1',
+      name: '🇺🇸 美国原生',
+      region: '美国',
+      protocol: 'vless',
+      server: 'us.example.com',
+      port: 443,
+      metrics: { latencyMs: 145, unlockedServices: ['ChatGPT', 'Claude', 'Gemini'] },
+    };
+
+    const aiScenario = BUILTIN_SCENARIOS.find((s) => s.id === 'ai-services')!;
+    const picked = resolveScenarioNodes(aiScenario, [hkNode, usNode]);
+    expect(picked.map((n) => n.id)).toEqual(['us1']);
+
+    const settings = createDefaultSettings('android');
+    const wechatDomain = simulateRouteDecision('weixin.qq.com', { rules: [], scenarios: BUILTIN_SCENARIOS, nodes: [hkNode, usNode], settings });
+    expect(wechatDomain.target).toBe('DIRECT');
+
+    const wechatIp = simulateRouteDecision('101.226.142.171', { rules: [], scenarios: BUILTIN_SCENARIOS, nodes: [hkNode, usNode], settings });
+    expect(wechatIp.target).toBe('DIRECT');
+
+    const chatgpt = simulateRouteDecision('https://chatgpt.com/c/123', { rules: [], scenarios: BUILTIN_SCENARIOS, nodes: [hkNode, usNode], settings });
+    expect(chatgpt.target).toBe('PROXY');
+    expect(chatgpt.resolvedNode?.id).toBe('us1');
+
+    const ad = simulateRouteDecision('doubleclick.net', { rules: [], scenarios: BUILTIN_SCENARIOS, nodes: [hkNode, usNode], settings });
+    expect(ad.target).toBe('REJECT');
+
+    const unknownCnDirect = simulateRouteDecision('random-overseas-site.org', { rules: [], scenarios: BUILTIN_SCENARIOS, nodes: [hkNode, usNode], settings: { ...settings, routingStrategy: 'cn-direct' } });
+    expect(unknownCnDirect.target).toBe('PROXY');
+
+    const unknownGfwProxy = simulateRouteDecision('random-domestic-site.org', { rules: [], scenarios: BUILTIN_SCENARIOS, nodes: [hkNode, usNode], settings: { ...settings, routingStrategy: 'gfw-proxy' } });
+    expect(unknownGfwProxy.target).toBe('DIRECT');
+
+    if (isPro) {
+      const bundle = compileRuntimeBundle({
+        nodes: [hkNode, usNode],
+        activeNodeId: 'hk1',
+        chains: [],
+        rules: [],
+        scenarios: BUILTIN_SCENARIOS,
+        settings,
+      });
+      const cfg = JSON.parse(bundle.configContent);
+      expect(cfg.outbounds.some((o: { tag: string }) => o.tag === 'SCENARIO-ai-services')).toBe(true);
+      expect(cfg.route.rules[0]).toEqual({ action: 'sniff', timeout: '300ms' });
+      expect(cfg.route.rule_set.some((rs: { tag: string }) => rs.tag === 'geosite-cn')).toBe(true);
+      expect(cfg.route.rule_set.some((rs: { tag: string }) => rs.tag === 'geoip-cn')).toBe(true);
+      expect(cfg.route.rule_set.some((rs: { tag: string }) => rs.tag === 'geosite-geolocation-!cn')).toBe(true);
+      expect(cfg.dns.independent_cache).toBe(true);
+    }
   });
 });

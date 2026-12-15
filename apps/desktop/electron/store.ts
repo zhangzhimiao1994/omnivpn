@@ -10,6 +10,7 @@ import {
   BUILTIN_SCENARIOS,
   DEFAULT_SUBSTORE_PIPELINE,
   createDefaultSettings,
+  mergeBuiltinScenarios,
 } from '@omnivpn/core';
 import type {
   AdblockRewriteRule,
@@ -140,6 +141,7 @@ export class DesktopStore {
           return {
             ...defaults,
             ...parsed,
+            scenarios: mergeBuiltinScenarios(parsed.scenarios),
             settings: { ...defaults.settings, ...(parsed.settings || {}) },
           };
         }

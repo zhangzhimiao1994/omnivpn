@@ -525,6 +525,8 @@ export interface CoreBinaryInfo {
 /** 全局应用设置 */
 export interface AppSettings {
   proxyMode: ProxyMode;
+  /** 智能分流策略：cn-direct（国内直连白名单，默认推荐）| gfw-proxy（仅海外/场景走代理，极速省流） */
+  routingStrategy?: 'cn-direct' | 'gfw-proxy';
   preferredCore: 'auto' | CoreType;
   mixedPort: number;
   socksPort?: number;

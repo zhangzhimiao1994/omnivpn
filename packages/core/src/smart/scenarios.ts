@@ -1,7 +1,14 @@
 /**
  * 内置智能场景分流模板与默认全局设置
  */
-import type { AiProviderMode, AppSettings, PlatformOS, ScenarioProfile } from '../types/index.js';
+import type {
+  AiProviderMode,
+  AppSettings,
+  PlatformOS,
+  RoutingRule,
+  ScenarioProfile,
+  UnifiedNode,
+} from '../types/index.js';
 import { generateId } from '../utils.js';
 
 /** 中国大陆高频直连域名后缀（离线零延迟生效，含微信/腾讯/阿里/字节/百度/京东/美团/小红书/B站/地图/厂商推送） */
@@ -184,12 +191,17 @@ export const BUILTIN_SCENARIOS: ScenarioProfile[] = [
     rules: [
       { type: 'DOMAIN-SUFFIX', value: 'openai.com' },
       { type: 'DOMAIN-SUFFIX', value: 'chatgpt.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'oaistatic.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'oaiusercontent.com' },
       { type: 'DOMAIN-SUFFIX', value: 'anthropic.com' },
       { type: 'DOMAIN-SUFFIX', value: 'claude.ai' },
       { type: 'DOMAIN-SUFFIX', value: 'gemini.google.com' },
       { type: 'DOMAIN-SUFFIX', value: 'generativelanguage.googleapis.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'grok.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'x.ai' },
       { type: 'DOMAIN-SUFFIX', value: 'perplexity.ai' },
       { type: 'DOMAIN-SUFFIX', value: 'cursor.sh' },
+      { type: 'DOMAIN-SUFFIX', value: 'cursor.com' },
       { type: 'DOMAIN-SUFFIX', value: 'githubcopilot.com' },
     ],
   },
@@ -204,11 +216,40 @@ export const BUILTIN_SCENARIOS: ScenarioProfile[] = [
     rules: [
       { type: 'DOMAIN-SUFFIX', value: 'netflix.com' },
       { type: 'DOMAIN-SUFFIX', value: 'nflxvideo.net' },
+      { type: 'DOMAIN-SUFFIX', value: 'nflximg.net' },
       { type: 'DOMAIN-SUFFIX', value: 'disneyplus.com' },
       { type: 'DOMAIN-SUFFIX', value: 'youtube.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'youtu.be' },
       { type: 'DOMAIN-SUFFIX', value: 'googlevideo.com' },
       { type: 'DOMAIN-SUFFIX', value: 'spotify.com' },
       { type: 'DOMAIN-SUFFIX', value: 'tiktok.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'tiktokv.com' },
+    ],
+  },
+  {
+    id: 'telegram-social',
+    name: 'Telegram / X / 海外社交',
+    icon: 'Globe',
+    description: 'Telegram（含官方 IP 段）、X/Twitter、Instagram、Reddit 稳定低延迟分流',
+    enabled: true,
+    strategy: 'auto-best',
+    preferredRegions: ['新加坡', '日本', '香港', '台湾', '美国'],
+    rules: [
+      { type: 'DOMAIN-SUFFIX', value: 'telegram.org' },
+      { type: 'DOMAIN-SUFFIX', value: 't.me' },
+      { type: 'DOMAIN-SUFFIX', value: 'tdesktop.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'x.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'twitter.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'twimg.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'instagram.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'reddit.com' },
+      { type: 'IP-CIDR', value: '91.108.4.0/22' },
+      { type: 'IP-CIDR', value: '91.108.8.0/22' },
+      { type: 'IP-CIDR', value: '91.108.12.0/22' },
+      { type: 'IP-CIDR', value: '91.108.16.0/22' },
+      { type: 'IP-CIDR', value: '91.108.20.0/22' },
+      { type: 'IP-CIDR', value: '91.108.56.0/22' },
+      { type: 'IP-CIDR', value: '149.154.160.0/20' },
     ],
   },
   {
@@ -260,6 +301,24 @@ export const BUILTIN_SCENARIOS: ScenarioProfile[] = [
     ],
   },
   {
+    id: 'apple-ms-cn',
+    name: 'Apple / 微软 / Steam 国内 CDN',
+    icon: 'Zap',
+    description: 'App Store / iCloud 中国、Windows 更新、Steam 国内下载满速直连不耗流量',
+    enabled: true,
+    strategy: 'direct',
+    rules: [
+      { type: 'DOMAIN-SUFFIX', value: 'aaplimg.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'cdn-apple.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'mzstatic.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'icloud.com.cn' },
+      { type: 'DOMAIN-SUFFIX', value: 'windowsupdate.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'msftconnecttest.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'steamcontent.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'dl.steam.clngaa.com' },
+    ],
+  },
+  {
     id: 'domestic-direct',
     name: '国内与局域网直连',
     icon: 'Home',
@@ -304,6 +363,7 @@ export function createDefaultSettings(platform: PlatformOS = 'windows'): AppSett
   const isDesktop = platform === 'windows' || platform === 'macos' || platform === 'linux';
   return {
     proxyMode: 'rule',
+    routingStrategy: 'cn-direct',
     preferredCore: 'auto',
     mixedPort: 7890,
     socksPort: 7891,
@@ -380,5 +440,248 @@ export function createDefaultSettings(platform: PlatformOS = 'windows'): AppSett
       mirrorPrefix: '',
       githubToken: '',
     },
+  };
+}
+
+/** 合并内置场景（保留老用户已有开关与自定义目标，同时自动补齐新版本新增的内置场景） */
+export function mergeBuiltinScenarios(existing?: ScenarioProfile[]): ScenarioProfile[] {
+  if (!Array.isArray(existing) || existing.length === 0) {
+    return BUILTIN_SCENARIOS.map((s) => ({ ...s, rules: [...s.rules] }));
+  }
+  const map = new Map(existing.map((s) => [s.id, s]));
+  const merged = existing.map((s) => ({ ...s }));
+  for (const builtin of BUILTIN_SCENARIOS) {
+    if (!map.has(builtin.id)) {
+      merged.push({ ...builtin, rules: [...builtin.rules] });
+    }
+  }
+  return merged;
+}
+
+/** 为智能分流场景自动筛选并排序最匹配的候选节点（按排除地区、真实解锁结果、优选地区、协议与延迟综合打分） */
+export function resolveScenarioNodes(scenario: ScenarioProfile, nodes: UnifiedNode[]): UnifiedNode[] {
+  const matchesRegion = (node: UnifiedNode, region: string) =>
+    (node.region || '').includes(region) || node.name.includes(region);
+
+  const candidates = nodes.filter((n) => {
+    if (n.metrics?.latencyMs === -1) return false;
+    if (scenario.excludedRegions?.some((r) => matchesRegion(n, r))) return false;
+    return true;
+  });
+
+  if (candidates.length === 0) return [];
+
+  const scoreForScenario = (n: UnifiedNode): number => {
+    let score = 0;
+    const details = n.metrics?.unlockDetails || [];
+    const unlockedNames = n.metrics?.unlockedServices || [];
+
+    if (scenario.id === 'ai-services') {
+      const aiFull = details.filter(
+        (d) => d.status === 'full' && ['claude', 'chatgpt', 'gemini', 'grok'].includes(d.id),
+      ).length;
+      const aiLegacy = unlockedNames.filter((s) => /chatgpt|claude|gemini|grok/i.test(s)).length;
+      score += aiFull > 0 ? Math.min(50, aiFull * 15) : aiLegacy > 0 ? 35 : 0;
+    } else if (scenario.id === 'streaming') {
+      const stFull = details.filter(
+        (d) => d.status === 'full' && ['netflix', 'youtube', 'tiktok'].includes(d.id),
+      ).length;
+      const stLegacy = unlockedNames.filter((s) => /netflix|youtube|tiktok|disney/i.test(s)).length;
+      score += stFull > 0 ? Math.min(50, stFull * 18) : stLegacy > 0 ? 35 : 0;
+    }
+
+    if (scenario.preferredRegions?.some((r) => matchesRegion(n, r))) {
+      score += 30;
+    }
+    if (scenario.preferredProtocols?.includes(n.protocol)) {
+      score += 20;
+    }
+    const lat = n.metrics?.latencyMs;
+    if (typeof lat === 'number' && lat > 0) {
+      score += Math.max(0, 30 - lat / 25);
+    } else {
+      score += 5;
+    }
+    return score;
+  };
+
+  return [...candidates].sort((a, b) => scoreForScenario(b) - scoreForScenario(a));
+}
+
+function ipv4ToInt(ip: string): number | null {
+  const parts = ip.trim().split('.');
+  if (parts.length !== 4) return null;
+  let num = 0;
+  for (const p of parts) {
+    if (!/^\d+$/.test(p)) return null;
+    const v = Number(p);
+    if (v < 0 || v > 255) return null;
+    num = (num << 8) | v;
+  }
+  return num >>> 0;
+}
+
+/** 判断 IPv4 地址是否命中指定 CIDR 网段 */
+export function ipInCidr(ip: string, cidr: string): boolean {
+  const [netStr, prefixStr] = cidr.split('/');
+  const ipNum = ipv4ToInt(ip);
+  const netNum = ipv4ToInt(netStr || '');
+  const prefix = Number(prefixStr);
+  if (ipNum === null || netNum === null || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) {
+    return false;
+  }
+  if (prefix === 0) return true;
+  const mask = (~0 << (32 - prefix)) >>> 0;
+  return (ipNum & mask) === (netNum & mask);
+}
+
+const PRIVATE_CIDRS = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8', '169.254.0.0/16'];
+
+function domainMatchesSuffix(host: string, suffix: string): boolean {
+  const h = host.toLowerCase();
+  const s = suffix.toLowerCase().replace(/^\./, '');
+  return h === s || h.endsWith(`.${s}`);
+}
+
+export interface RouteSimulationResult {
+  target: 'DIRECT' | 'PROXY' | 'REJECT';
+  matchedBy: string;
+  outboundLabel: string;
+  resolvedNode?: UnifiedNode;
+  reason: string;
+}
+
+/** 实时模拟任意域名 / URL / IPv4 在当前智能分流配置下的真实命中结果 */
+export function simulateRouteDecision(
+  rawInput: string,
+  params: {
+    rules: RoutingRule[];
+    scenarios: ScenarioProfile[];
+    nodes: UnifiedNode[];
+    settings: AppSettings;
+  },
+): RouteSimulationResult {
+  const { rules, scenarios, nodes, settings } = params;
+  let host = rawInput.trim().toLowerCase();
+  if (!host) {
+    return { target: 'DIRECT', matchedBy: '空输入', outboundLabel: '请输入域名或 IP', reason: '请输入待测试的域名、网址或 IPv4 地址' };
+  }
+  if (/^https?:\/\//i.test(host)) {
+    try {
+      host = new URL(host).hostname.toLowerCase();
+    } catch { /* ignore */ }
+  } else {
+    host = host.split('/')[0].split(':')[0];
+  }
+
+  const isIp = ipv4ToInt(host) !== null;
+
+  if (settings.proxyMode === 'direct') {
+    return { target: 'DIRECT', matchedBy: '全局全直连模式', outboundLabel: '直连 (DIRECT)', reason: '当前处于全直连模式，所有流量不经代理' };
+  }
+  if (settings.proxyMode === 'global') {
+    return { target: 'PROXY', matchedBy: '全局代理模式', outboundLabel: '主代理 (PROXY)', reason: '当前处于全局代理模式，包含国内网站在内均走代理' };
+  }
+
+  if (isIp && PRIVATE_CIDRS.some((c) => ipInCidr(host, c))) {
+    return { target: 'DIRECT', matchedBy: 'ip_is_private', outboundLabel: '直连 (DIRECT)', reason: '局域网 / 本机私有地址始终直连' };
+  }
+
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const matchRuleItem = (type: string, value: string): boolean => {
+    if (type === 'DOMAIN') return !isIp && host === value.toLowerCase();
+    if (type === 'DOMAIN-SUFFIX') return !isIp && domainMatchesSuffix(host, value);
+    if (type === 'DOMAIN-KEYWORD') return !isIp && host.includes(value.toLowerCase());
+    if (type === 'IP-CIDR') return isIp && ipInCidr(host, value);
+    return false;
+  };
+
+  for (const r of rules.filter((x) => x.enabled)) {
+    if (matchRuleItem(r.type, r.value)) {
+      if (r.target === 'REJECT') {
+        return { target: 'REJECT', matchedBy: `自定义规则 ${r.type}:${r.value}`, outboundLabel: '自动拦截 (REJECT)', reason: r.comment || '命中用户/AI 自定义拦截规则' };
+      }
+      if (r.target === 'DIRECT') {
+        return { target: 'DIRECT', matchedBy: `自定义规则 ${r.type}:${r.value}`, outboundLabel: '直连 (DIRECT)', reason: r.comment || '命中用户/AI 自定义直连规则' };
+      }
+      const picked = nodeMap.get(r.target);
+      return {
+        target: 'PROXY',
+        matchedBy: `自定义规则 ${r.type}:${r.value}`,
+        outboundLabel: picked ? `指定节点：${picked.name}` : '主代理 (PROXY)',
+        resolvedNode: picked,
+        reason: r.comment || '命中用户/AI 自定义代理规则',
+      };
+    }
+  }
+
+  for (const sc of scenarios.filter((s) => s.enabled)) {
+    if (sc.id === 'adblock' && !settings.adblockEnabled) continue;
+    const hit = sc.rules.find((r) => matchRuleItem(r.type, r.value));
+    if (!hit) continue;
+    if (sc.strategy === 'reject') {
+      return { target: 'REJECT', matchedBy: `场景「${sc.name}」(${hit.value})`, outboundLabel: '自动拦截 (REJECT)', reason: '广告与追踪域名拦截生效' };
+    }
+    if (sc.strategy === 'direct') {
+      return { target: 'DIRECT', matchedBy: `场景「${sc.name}」(${hit.value})`, outboundLabel: '高速直连 (DIRECT)', reason: sc.description };
+    }
+    const manualNode = sc.targetNodeId ? nodeMap.get(sc.targetNodeId) : undefined;
+    if (manualNode) {
+      return {
+        target: 'PROXY',
+        matchedBy: `场景「${sc.name}」(${hit.value})`,
+        outboundLabel: `指定节点：${manualNode.name}`,
+        resolvedNode: manualNode,
+        reason: `场景「${sc.name}」已绑定指定节点`,
+      };
+    }
+    const autoBest = resolveScenarioNodes(sc, nodes)[0];
+    return {
+      target: 'PROXY',
+      matchedBy: `场景「${sc.name}」(${hit.value})`,
+      outboundLabel: autoBest ? `场景优选：${autoBest.name}` : '主代理 (PROXY)',
+      resolvedNode: autoBest,
+      reason: autoBest
+        ? `自动避开受限地区并优选「${autoBest.name}」`
+        : '当前无匹配优选节点，自动回退至主代理组',
+    };
+  }
+
+  if (!isIp) {
+    const cnDomain = CHINA_DIRECT_DOMAIN_SUFFIXES.find((s) => domainMatchesSuffix(host, s));
+    if (cnDomain) {
+      return {
+        target: 'DIRECT',
+        matchedBy: `国内域名直连库 (.${cnDomain})`,
+        outboundLabel: '高速直连 (DIRECT)',
+        reason: '命中内置中国大陆域名直连库，并经本地 DNS 223.5.5.5 解析',
+      };
+    }
+  } else {
+    const cnCidr = CHINA_DIRECT_IP_CIDRS.find((c) => ipInCidr(host, c));
+    if (cnCidr) {
+      return {
+        target: 'DIRECT',
+        matchedBy: `国内 IP 直连库 (${cnCidr})`,
+        outboundLabel: '高速直连 (DIRECT)',
+        reason: '命中中国大陆运营商 / 微信腾讯 / 阿里字节核心 IP 段，0ms 原生直连',
+      };
+    }
+  }
+
+  const strategy = settings.routingStrategy || 'cn-direct';
+  if (strategy === 'gfw-proxy') {
+    return {
+      target: 'DIRECT',
+      matchedBy: '兜底策略（仅海外走代理）',
+      outboundLabel: '默认直连 (DIRECT)',
+      reason: '未命中海外场景与 geosite-geolocation-!cn，按「仅海外走代理」策略直连（极速省流）',
+    };
+  }
+  return {
+    target: 'PROXY',
+    matchedBy: '兜底策略（国内直连白名单）',
+    outboundLabel: '主代理 (PROXY)',
+    reason: '非中国大陆域名/IP，按「国内直连白名单」自动走海外代理节点',
   };
 }

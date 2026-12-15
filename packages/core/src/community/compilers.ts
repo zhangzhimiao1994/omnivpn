@@ -136,7 +136,7 @@ export function compileSingBoxConfig(params: {
       outbounds,
       route: {
         rules: [
-          { action: 'sniff' },
+          { action: 'sniff', timeout: '300ms' },
           { protocol: 'dns', action: 'hijack-dns' },
           { ip_is_private: true, outbound: 'direct' },
           ...(settings.proxyMode === 'rule'
@@ -146,7 +146,12 @@ export function compileSingBoxConfig(params: {
               ]
             : []),
         ],
-        final: settings.proxyMode === 'direct' ? 'direct' : 'PROXY',
+        final:
+          settings.proxyMode === 'direct'
+            ? 'direct'
+            : settings.proxyMode === 'rule' && settings.routingStrategy === 'gfw-proxy'
+              ? 'direct'
+              : 'PROXY',
         default_domain_resolver: 'local-dns',
       },
       experimental: {

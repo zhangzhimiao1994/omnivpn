@@ -2,6 +2,15 @@
 
 版本号遵循 [Semantic Versioning](https://semver.org/)。
 
+## [v1.0.3] - 2026-12-15
+
+### 专业级智能分流全面升级
+- **按场景自动分流到不同最优节点**：`sing-box` 与 `Mihomo` 内核现为每个开启「智能自动优选」的场景自动合成独立 `urltest` 节点组（如 `SCENARIO-ai-services`、`SCENARIO-streaming`、`SCENARIO-gaming`）。即使主代理连着香港节点，访问 ChatGPT / Claude / Gemini 也会自动走美/新/日等已解锁节点，无需手动切节点。
+- **双智能分流策略模式**：支持一键切换 **「国内直连白名单（推荐）」**（国内域名/IP/App 与 Apple/Steam CN 直连，未知外网走代理）与 **「仅海外走代理（极速省流）」**（仅海外场景与 `geosite-geolocation-!cn` 走代理，其余国内/小众站点全部原生直连）。
+- **新增内置场景与广告拦截规则集**：新增「Apple / 微软 / Steam 国内 CDN 高速直连」与「Telegram / X / 海外社交（含 Telegram 官方 IP 段）」场景，并集成 `geosite-category-ads-all` 广告拦截规则集；`sniff` 嗅探增加 `300ms` 超时防止阻塞微信等二进制协议。
+- **独立缓存防污染分离 DNS**：全端启用 `independent_cache` 与 `geosite-cn` / `geosite-geolocation-!cn` 分离解析，彻底避免淘宝/国内站点经海外 DNS 解析出美国 CDN IP 导致绕路。
+- **修改规则自动热重载 + 实时分流命中测试器**：在连接状态下开关场景、增删规则或切换分流策略自动热重载生效；「智能分流」页新增实时域名/IP 命中测试器，各场景卡片实时显示当前自动优选的节点。
+
 ## [v1.0.2] - 2026-12-15
 
 ### 微信/国内智能直连、AI 模型 Key 管家、应用内更新修复与固定正式签名

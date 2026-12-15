@@ -19,6 +19,7 @@ import {
   generateClientUrisForUser,
   generateId,
   generateVpsDeployScript,
+  mergeBuiltinScenarios,
   mergeSyncPayloads,
   parseGitHubReleaseToUpdateInfo,
   parseSubscriptionUserInfo,
@@ -284,7 +285,7 @@ function createLocalCoreBridge(): PlatformBridge {
     hostedServers: saved.hostedServers || [],
     rules: saved.rules || [],
     rewrites: saved.rewrites || [],
-    scenarios: saved.scenarios || BUILTIN_SCENARIOS,
+    scenarios: mergeBuiltinScenarios(saved.scenarios),
     subStorePipeline: saved.subStorePipeline || DEFAULT_SUBSTORE_PIPELINE,
     overrideScripts: saved.overrideScripts || [],
     cores: [
@@ -787,17 +788,38 @@ function createLocalCoreBridge(): PlatformBridge {
         items,
       };
     },
-    saveProxyGroups: async (groups) => { state.proxyGroups = groups; persist(); },
-    saveRules: async (rules) => { state.rules = rules; persist(); },
-    saveScenarios: async (scenarios) => { state.scenarios = scenarios; persist(); },
+    saveProxyGroups: async (groups) => {
+      state.proxyGroups = groups;
+      persist();
+      if (state.status.connected) await bridge.connect();
+    },
+    saveRules: async (rules) => {
+      state.rules = rules;
+      persist();
+      if (state.status.connected) await bridge.connect();
+    },
+    saveScenarios: async (scenarios) => {
+      state.scenarios = scenarios;
+      persist();
+      if (state.status.connected) await bridge.connect();
+    },
     saveRewrites: async (rewrites) => { state.rewrites = rewrites; persist(); },
     saveChains: async (chains) => { state.chains = chains; persist(); },
-    saveOverrideScripts: async (scripts) => { state.overrideScripts = scripts; persist(); },
+    saveOverrideScripts: async (scripts) => {
+      state.overrideScripts = scripts;
+      persist();
+      if (state.status.connected) await bridge.connect();
+    },
     saveSettings: async (settings) => {
       const prev = state.settings;
       const needReconnect =
         state.status.connected &&
         (prev.bypassChinaApps !== settings.bypassChinaApps ||
+          prev.routingStrategy !== settings.routingStrategy ||
+          prev.adblockEnabled !== settings.adblockEnabled ||
+          prev.sniffing !== settings.sniffing ||
+          prev.domesticDns !== settings.domesticDns ||
+          prev.remoteDns !== settings.remoteDns ||
           prev.perAppMode !== settings.perAppMode ||
           JSON.stringify(prev.perAppList) !== JSON.stringify(settings.perAppList) ||
           prev.proxyMode !== settings.proxyMode);
