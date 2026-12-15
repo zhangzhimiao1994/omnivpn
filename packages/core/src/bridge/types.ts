@@ -1,0 +1,157 @@
+/**
+ * 六端统一 Native Bridge 接口契约 (PlatformBridge)
+ * Windows/macOS/Linux (Electron IPC)、Linux Daemon (HTTP+WS)、Android (JSInterface)、
+ * iOS (WKScriptMessageHandler)、HarmonyOS NEXT (ArkWeb registerJavaScriptProxy) 均实现同一套接口
+ */
+import type { AppUpdateInfo, UpdateDownloadProgress } from '../updater/index.js';
+import type {
+  ActiveConnection,
+  AdblockRewriteRule,
+  AiAssistantReply,
+  AppSettings,
+  ChainProxyConfig,
+  CompiledCoreBundle,
+  CoreBinaryInfo,
+  CoreType,
+  ExternalBenchmarkResult,
+  FailoverEvent,
+  HostedServerProfile,
+  ImportResult,
+  MitmStatus,
+  OverrideScript,
+  PlatformOS,
+  ProxyGroupConfig,
+  RoutingRule,
+  RuntimeStatus,
+  ScenarioProfile,
+  SubStorePipelineConfig,
+  SubscriptionSource,
+  TailscaleStatus,
+  UnifiedNode,
+  VpsDeployConfig,
+} from '../types/index.js';
+
+export interface AppStateSnapshot {
+  status: RuntimeStatus;
+  settings: AppSettings;
+  subscriptions: SubscriptionSource[];
+  nodes: UnifiedNode[];
+  proxyGroups: ProxyGroupConfig[];
+  chains: ChainProxyConfig[];
+  hostedServers: HostedServerProfile[];
+  rules: RoutingRule[];
+  rewrites: AdblockRewriteRule[];
+  scenarios: ScenarioProfile[];
+  subStorePipeline: SubStorePipelineConfig;
+  overrideScripts: OverrideScript[];
+  cores: CoreBinaryInfo[];
+  failoverEvents: FailoverEvent[];
+}
+
+export interface PlatformBridge {
+  getPlatform(): PlatformOS;
+  getState(): Promise<AppStateSnapshot>;
+
+  // 连接与运行控制
+  connect(params?: { nodeId?: string; chainId?: string }): Promise<RuntimeStatus>;
+  disconnect(): Promise<RuntimeStatus>;
+  selectNode(nodeId: string): Promise<RuntimeStatus>;
+  selectChain(chainId: string | null): Promise<RuntimeStatus>;
+  setProxyMode(mode: AppSettings['proxyMode']): Promise<RuntimeStatus>;
+  toggleSystemProxy(enabled: boolean): Promise<RuntimeStatus>;
+  toggleTunMode(enabled: boolean): Promise<RuntimeStatus>;
+
+  // 节点与 Sub-Store 订阅管理
+  importContent(rawText: string, subName?: string, subUrl?: string): Promise<ImportResult>;
+  importSubscriptionUrl(url: string, name?: string): Promise<ImportResult>;
+  refreshSubscription(subId: string): Promise<ImportResult>;
+  upsertNode(node: UnifiedNode): Promise<UnifiedNode>;
+  deleteNode(nodeId: string): Promise<void>;
+  deleteSubscription(subId: string): Promise<void>;
+  updateSubStorePipeline(config: SubStorePipelineConfig): Promise<UnifiedNode[]>;
+  exportNodes(format: 'uri' | 'base64-uri' | 'clash-yaml' | 'surge-ini'): Promise<string>;
+
+  // 真实测速与连通性检查
+  testNodeLatency(nodeId: string): Promise<number>;
+  testAllNodes(): Promise<UnifiedNode[]>;
+  testNodeSpeed(nodeId: string): Promise<number>;
+  probeUnlock(nodeId: string): Promise<string[]>;
+  cleanDeadNodes(): Promise<number>;
+  checkConnectivity(): Promise<{ ok: boolean; latencyMs: number; exitIp?: string; message: string }>;
+  runExternalBenchmark(targets?: Array<{ id: string; name: string; url: string }>): Promise<ExternalBenchmarkResult>;
+
+  // 分流规则、场景、策略组、重写与链式代理
+  saveProxyGroups(groups: ProxyGroupConfig[]): Promise<void>;
+  saveRules(rules: RoutingRule[]): Promise<void>;
+  saveScenarios(scenarios: ScenarioProfile[]): Promise<void>;
+  saveRewrites(rewrites: AdblockRewriteRule[]): Promise<void>;
+  saveChains(chains: ChainProxyConfig[]): Promise<void>;
+  saveOverrideScripts(scripts: OverrideScript[]): Promise<void>;
+  saveSettings(settings: AppSettings): Promise<AppSettings>;
+  exportFullBackup(): Promise<string>;
+  importFullBackup(jsonText: string): Promise<void>;
+
+  // 多内核管理与编译预览
+  listCores(): Promise<CoreBinaryInfo[]>;
+  downloadCore(core: CoreType): Promise<{ ok: boolean; message: string; info?: CoreBinaryInfo }>;
+  setCoreBinaryPath(core: CoreType, binaryPath: string): Promise<CoreBinaryInfo>;
+  previewCompiledConfig(): Promise<CompiledCoreBundle>;
+
+  // 实时监控与日志
+  getConnections(): Promise<ActiveConnection[]>;
+  closeConnection(connectionId: string): Promise<void>;
+  getRecentLogs(): Promise<string[]>;
+  clearLogs(): Promise<void>;
+  onLog?(cb: (line: string) => void): () => void;
+  onStatus?(cb: (status: RuntimeStatus) => void): () => void;
+
+  // AI 智能助手
+  askAi(prompt: string): Promise<AiAssistantReply>;
+  runDiagnostics(): Promise<AiAssistantReply>;
+
+  // 一键 VPS SSH 部署与自托管 VPN 服务器管理
+  previewVpsScript(config: VpsDeployConfig): Promise<string>;
+  deployVps(config: VpsDeployConfig, onOutput?: (chunk: string) => void): Promise<{
+    ok: boolean;
+    importedNode?: UnifiedNode;
+    logs: string;
+    error?: string;
+  }>;
+  saveHostedServer(server: HostedServerProfile): Promise<HostedServerProfile>;
+  deleteHostedServer(serverId: string): Promise<void>;
+  startLocalHostedServer(serverId: string): Promise<{ ok: boolean; message: string }>;
+  stopLocalHostedServer(serverId: string): Promise<{ ok: boolean; message: string }>;
+  deployHostedServerRemote(serverId: string, onOutput?: (chunk: string) => void): Promise<{
+    ok: boolean;
+    logs: string;
+    error?: string;
+  }>;
+  generateHostedClientBundle(serverId: string, userId: string): Promise<{
+    uris: string[];
+    base64Sub: string;
+    singBoxServerJson: string;
+    dockerComposeYaml: string;
+    firewallCommands: string;
+  }>;
+
+  // 六端加密云同步
+  syncPush(): Promise<{ ok: boolean; message: string; updatedAt?: number }>;
+  syncPull(): Promise<{ ok: boolean; message: string; mergedNodes?: number }>;
+
+  // 应用内 GitHub 自动更新（零浏览器跳转）
+  checkAppUpdate(): Promise<AppUpdateInfo>;
+  downloadAndInstallUpdate(info: AppUpdateInfo): Promise<{ ok: boolean; message: string }>;
+  onUpdateProgress?(cb: (progress: UpdateDownloadProgress) => void): () => void;
+
+  // HTTPS MITM 去广告与正文重写代理
+  getMitmStatus(): Promise<MitmStatus>;
+  toggleMitm(enabled: boolean): Promise<MitmStatus>;
+  generateMitmCa(): Promise<MitmStatus>;
+  exportMitmCaPem(): Promise<string>;
+
+  // Tailscale 异地组网控制
+  getTailscaleStatus(): Promise<TailscaleStatus>;
+  tailscaleToggle(up: boolean, authKey?: string): Promise<TailscaleStatus>;
+  tailscaleSetExitNode(exitNodeIp: string): Promise<TailscaleStatus>;
+  tailscaleSetAcceptRoutes(accept: boolean): Promise<TailscaleStatus>;
+}

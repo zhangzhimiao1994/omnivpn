@@ -1,0 +1,270 @@
+package com.omnivpn.app.vpn
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.net.VpnService
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.provider.Settings
+import com.omnivpn.app.MainActivity
+import com.omnivpn.app.R
+import com.omnivpn.app.core.AndroidCoreEngine
+
+/**
+ * Android 原生 VpnService 实现
+ * 1. 建立 TUN 虚拟网卡并配置分应用代理（强制排除自身防回环）
+ * 2. 驱动 AndroidCoreEngine (sing-box + hev-socks5-tunnel) 执行真转发
+ * 3. 在系统下拉通知中心常驻展示当前节点、实时上下行速率、累计流量、连接时长与快捷管理按钮（断开 / 悬浮网速 / 打开管理）
+ */
+class OmniVpnService : VpnService() {
+    companion object {
+        const val ACTION_START = "com.omnivpn.START"
+        const val ACTION_STOP = "com.omnivpn.STOP"
+        const val ACTION_TOGGLE_FLOAT = "com.omnivpn.TOGGLE_FLOAT"
+        const val EXTRA_CORE = "core"
+        const val EXTRA_CONFIG = "config"
+        const val EXTRA_MIXED_PORT = "mixed_port"
+        const val EXTRA_NODE_NAME = "node_name"
+        const val EXTRA_PER_APP_MODE = "per_app_mode"
+        const val EXTRA_PER_APP_LIST = "per_app_list"
+        private const val CHANNEL_ID = "omnivpn_tunnel_v2"
+        private const val NOTIF_ID = 1001
+
+        @Volatile
+        var onStoppedListener: (() -> Unit)? = null
+
+        fun formatRate(bytesPerSec: Long): String {
+            if (bytesPerSec <= 0) return "0 B/s"
+            val units = arrayOf("B/s", "KB/s", "MB/s", "GB/s")
+            var v = bytesPerSec.toDouble()
+            var i = 0
+            while (v >= 1024 && i < units.size - 1) {
+                v /= 1024
+                i++
+            }
+            return if (v >= 100) "${v.toInt()} ${units[i]}" else String.format("%.1f %s", v, units[i])
+        }
+
+        fun formatBytes(bytes: Long): String {
+            if (bytes <= 0) return "0 B"
+            val units = arrayOf("B", "KB", "MB", "GB")
+            var v = bytes.toDouble()
+            var i = 0
+            while (v >= 1024 && i < units.size - 1) {
+                v /= 1024
+                i++
+            }
+            return if (v >= 100) "${v.toInt()} ${units[i]}" else String.format("%.1f %s", v, units[i])
+        }
+
+        fun formatUptime(elapsedSec: Long): String {
+            val s = elapsedSec.coerceAtLeast(0L)
+            val h = s / 3600
+            val m = (s % 3600) / 60
+            val sec = s % 60
+            return String.format("%02d:%02d:%02d", h, m, sec)
+        }
+    }
+
+    private var tunInterface: ParcelFileDescriptor? = null
+    private var currentNodeName: String = "OmniVPN"
+    private var connectedAtMs: Long = 0L
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val statsTicker = object : Runnable {
+        override fun run() {
+            if (!AndroidCoreEngine.isRunning) return
+            val st = AndroidCoreEngine.getTrafficStats()
+            val up = st.optLong("upBytesPerSec", 0L)
+            val down = st.optLong("downBytesPerSec", 0L)
+            val totalUp = st.optLong("totalUpBytes", 0L)
+            val totalDown = st.optLong("totalDownBytes", 0L)
+            val elapsedSec = if (connectedAtMs > 0L) (System.currentTimeMillis() - connectedAtMs) / 1000L else 0L
+            val line1 = "proxy  · ${formatRate(up)} ↑   ${formatRate(down)} ↓"
+            val line2 = "total  · ${formatBytes(totalUp)} ↑   ${formatBytes(totalDown)} ↓  · ${formatUptime(elapsedSec)}"
+            updateNotification(currentNodeName, line1, line2)
+            mainHandler.postDelayed(this, 1000L)
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopTunnel()
+                runCatching { onStoppedListener?.invoke() }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                }
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_TOGGLE_FLOAT -> {
+                if (FloatingSpeedService.isShowing) {
+                    stopService(Intent(this, FloatingSpeedService::class.java))
+                } else if (Settings.canDrawOverlays(this)) {
+                    startService(Intent(this, FloatingSpeedService::class.java))
+                } else {
+                    runCatching {
+                        val permIntent = Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName"),
+                        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                        startActivity(permIntent)
+                    }
+                }
+                return START_STICKY
+            }
+            ACTION_START -> {
+                val core = intent.getStringExtra(EXTRA_CORE) ?: "sing-box"
+                val config = intent.getStringExtra(EXTRA_CONFIG) ?: "{}"
+                val mixedPort = intent.getIntExtra(EXTRA_MIXED_PORT, 7890)
+                val nodeName = intent.getStringExtra(EXTRA_NODE_NAME)?.takeIf { it.isNotBlank() } ?: core
+                val perAppMode = intent.getStringExtra(EXTRA_PER_APP_MODE) ?: "off"
+                val perAppList = intent.getStringArrayListExtra(EXTRA_PER_APP_LIST) ?: arrayListOf()
+                currentNodeName = nodeName
+                connectedAtMs = System.currentTimeMillis()
+                startForeground(
+                    NOTIF_ID,
+                    buildNotification(nodeName, "proxy  · 正在建立隧道...", "OmniVPN 后台常驻管理已就绪"),
+                )
+                startTunnel(core, config, mixedPort, nodeName, perAppMode, perAppList)
+            }
+        }
+        return START_STICKY
+    }
+
+    private fun startTunnel(
+        core: String,
+        configJson: String,
+        mixedPort: Int,
+        nodeName: String,
+        perAppMode: String,
+        perAppList: List<String>,
+    ) {
+        stopTunnel()
+        val builder = Builder()
+            .setSession("OmniVPN ($nodeName)")
+            .setMtu(8500)
+            .addAddress("172.19.0.1", 30)
+            .addRoute("0.0.0.0", 0)
+            .addDnsServer("1.1.1.1")
+
+        // 分应用代理支持（任何模式都确保排除自身包名，避免 libsingbox.so 出站流量回环）
+        if (perAppMode == "whitelist" && perAppList.isNotEmpty()) {
+            perAppList.filter { it != packageName }.forEach { pkg ->
+                runCatching { builder.addAllowedApplication(pkg) }
+            }
+        } else if (perAppMode == "blacklist") {
+            perAppList.forEach { pkg -> runCatching { builder.addDisallowedApplication(pkg) } }
+            runCatching { builder.addDisallowedApplication(packageName) }
+        } else {
+            runCatching { builder.addDisallowedApplication(packageName) }
+        }
+
+        tunInterface = builder.establish()
+        val tunFd = tunInterface?.fd ?: return
+        AndroidCoreEngine.start(applicationContext, core, configJson, tunFd, mixedPort, nodeName)
+        connectedAtMs = System.currentTimeMillis()
+        mainHandler.removeCallbacks(statsTicker)
+        mainHandler.postDelayed(statsTicker, 1000L)
+    }
+
+    private fun stopTunnel() {
+        mainHandler.removeCallbacks(statsTicker)
+        connectedAtMs = 0L
+        AndroidCoreEngine.stop()
+        runCatching { tunInterface?.close() }
+        tunInterface = null
+    }
+
+    private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(
+                CHANNEL_ID,
+                "OmniVPN 常驻连接与实时网速",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            getSystemService(NotificationManager::class.java)?.createNotificationChannel(ch)
+        }
+    }
+
+    private fun buildNotification(title: String, line1: String, line2: String): Notification {
+        ensureChannel()
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openPending = PendingIntent.getActivity(
+            this,
+            0,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val stopIntent = Intent(this, OmniVpnService::class.java).apply { action = ACTION_STOP }
+        val stopPending = PendingIntent.getService(
+            this,
+            1,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val floatIntent = Intent(this, OmniVpnService::class.java).apply { action = ACTION_TOGGLE_FLOAT }
+        val floatPending = PendingIntent.getService(
+            this,
+            2,
+            floatIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+        val largeIcon = runCatching { BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher) }.getOrNull()
+        if (largeIcon != null) {
+            builder.setLargeIcon(largeIcon)
+        }
+        return builder
+            .setContentTitle(title)
+            .setContentText(line1)
+            .setStyle(Notification.BigTextStyle().bigText("$line1\n$line2"))
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setContentIntent(openPending)
+            .addAction(Notification.Action.Builder(null, "断开连接", stopPending).build())
+            .addAction(Notification.Action.Builder(null, "悬浮网速", floatPending).build())
+            .addAction(Notification.Action.Builder(null, "打开管理", openPending).build())
+            .build()
+    }
+
+    private fun updateNotification(title: String, line1: String, line2: String) {
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        nm.notify(NOTIF_ID, buildNotification(title, line1, line2))
+    }
+
+    override fun onDestroy() {
+        stopTunnel()
+        super.onDestroy()
+    }
+}
