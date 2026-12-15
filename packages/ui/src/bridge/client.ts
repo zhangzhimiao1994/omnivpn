@@ -330,13 +330,39 @@ function createLocalCoreBridge(): PlatformBridge {
   };
 
   // 监听 Android 系统通知栏点击「断开连接」事件，实时同步前端连接状态
+  let lastConnectInitiatedAt = 0;
+
   if (typeof window !== 'undefined' && window.omniAndroidBridge) {
+    const syncNodeByName = (nodeName?: string) => {
+      if (!nodeName) return;
+      const matched = state.nodes.find((n) => n.name === nodeName);
+      if (matched) state.status.activeNodeId = matched.id;
+    };
     window.addEventListener('omni-vpn-stopped', () => {
       state.status.connected = false;
       state.status.traffic.upBytesPerSec = 0;
       state.status.traffic.downBytesPerSec = 0;
       loadedMainNodeIds.clear();
-      logs.push(`[${new Date().toLocaleTimeString()}] [通知栏] 已通过系统通知栏常驻卡片断开代理`);
+      logs.push(`[${new Date().toLocaleTimeString()}] [通知栏/磁贴] 已断开代理连接`);
+    });
+    window.addEventListener('omni-vpn-started', (evt: Event) => {
+      const detail = (evt as CustomEvent<{ nodeName?: string }>).detail;
+      state.status.connected = true;
+      syncNodeByName(detail?.nodeName);
+      logs.push(`[${new Date().toLocaleTimeString()}] [快捷磁贴] 已通过上次节点后台连接 (${detail?.nodeName || 'OmniVPN'})`);
+    });
+    window.addEventListener('omni-vpn-sync', (evt: Event) => {
+      const detail = (evt as CustomEvent<{ connected?: boolean; nodeName?: string }>).detail;
+      if (typeof detail?.connected === 'boolean') {
+        if (detail.connected) {
+          state.status.connected = true;
+          syncNodeByName(detail.nodeName);
+        } else if (Date.now() - lastConnectInitiatedAt > 4000) {
+          state.status.connected = false;
+          state.status.traffic.upBytesPerSec = 0;
+          state.status.traffic.downBytesPerSec = 0;
+        }
+      }
     });
   }
 
@@ -396,8 +422,8 @@ function createLocalCoreBridge(): PlatformBridge {
   const bridge: PlatformBridge = {
     getPlatform: () => platform,
     getState: async () => {
-      // Android 连接中时从原生 hev-socks5-tunnel 实时读取真实流量速率与核心存活状态
-      if (window.omniAndroidBridge && state.status.connected) {
+      // Android 始终与原生核心/快捷磁贴保持真实连接状态与流量同步
+      if (window.omniAndroidBridge) {
         try {
           const st = JSON.parse(window.omniAndroidBridge.invoke('getTrafficStats', '{}')) as {
             ok?: boolean;
@@ -410,21 +436,29 @@ function createLocalCoreBridge(): PlatformBridge {
             timestamp?: number;
           };
           if (st.ok) {
+            if (st.running) {
+              state.status.connected = true;
+            } else if (state.status.connected && Date.now() - lastConnectInitiatedAt > 4000) {
+              state.status.connected = false;
+            }
             if (st.lastError) state.status.lastError = st.lastError;
-            state.status.traffic = {
-              upBytesPerSec: st.upBytesPerSec || 0,
-              downBytesPerSec: st.downBytesPerSec || 0,
-              totalUpBytes: st.totalUpBytes || 0,
-              totalDownBytes: st.totalDownBytes || 0,
-              activeConnections: state.status.traffic.activeConnections,
-              timestamp: st.timestamp || Date.now(),
-            };
+            if (state.status.connected) {
+              state.status.traffic = {
+                upBytesPerSec: st.upBytesPerSec || 0,
+                downBytesPerSec: st.downBytesPerSec || 0,
+                totalUpBytes: st.totalUpBytes || 0,
+                totalDownBytes: st.totalDownBytes || 0,
+                activeConnections: state.status.traffic.activeConnections,
+                timestamp: st.timestamp || Date.now(),
+              };
+            }
           }
         } catch { /* ignore */ }
       }
       return structuredClone(state);
     },
     connect: async (params) => {
+      lastConnectInitiatedAt = Date.now();
       const bundle = compileRuntimeBundle({
         nodes: state.nodes,
         activeNodeId: params?.nodeId || state.status.activeNodeId || state.nodes[0]?.id,

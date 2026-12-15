@@ -4,6 +4,8 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -13,9 +15,11 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.Settings
+import android.service.quicksettings.TileService
 import com.omnivpn.app.MainActivity
 import com.omnivpn.app.R
 import com.omnivpn.app.core.AndroidCoreEngine
+import java.io.File
 
 /**
  * Android 原生 VpnService 实现
@@ -39,9 +43,87 @@ class OmniVpnService : VpnService() {
         const val EXTRA_CHINA_BYPASS_LIST = "china_bypass_list"
         private const val CHANNEL_ID = "omnivpn_tunnel_v2"
         private const val NOTIF_ID = 1001
+        private const val LAST_VPN_PREFS = "omnivpn_last_vpn"
+        private const val LAST_CONFIG_FILE = "last-vpn-config.json"
 
         @Volatile
         var onStoppedListener: (() -> Unit)? = null
+
+        @Volatile
+        var onStartedListener: ((String) -> Unit)? = null
+
+        fun saveLastProfile(
+            context: Context,
+            core: String,
+            config: String,
+            mixedPort: Int,
+            nodeName: String,
+            proxyMode: String,
+            bypassChinaApps: Boolean,
+            perAppMode: String,
+            perAppList: ArrayList<String>,
+            chinaBypassList: ArrayList<String>,
+        ) {
+            runCatching {
+                File(context.filesDir, LAST_CONFIG_FILE).writeText(config)
+                context.getSharedPreferences(LAST_VPN_PREFS, Context.MODE_PRIVATE).edit()
+                    .putString("core", core)
+                    .putInt("mixedPort", mixedPort)
+                    .putString("nodeName", nodeName)
+                    .putString("proxyMode", proxyMode)
+                    .putBoolean("bypassChinaApps", bypassChinaApps)
+                    .putString("perAppMode", perAppMode)
+                    .putString("perAppList", perAppList.joinToString("\n"))
+                    .putString("chinaBypassList", chinaBypassList.joinToString("\n"))
+                    .apply()
+            }
+        }
+
+        fun hasSavedProfile(context: Context): Boolean {
+            val f = File(context.filesDir, LAST_CONFIG_FILE)
+            return f.exists() && f.length() > 10L
+        }
+
+        fun getSavedNodeName(context: Context): String? {
+            if (!hasSavedProfile(context)) return null
+            return context.getSharedPreferences(LAST_VPN_PREFS, Context.MODE_PRIVATE)
+                .getString("nodeName", null)
+                ?.takeIf { it.isNotBlank() }
+        }
+
+        fun buildResumeIntent(context: Context): Intent? {
+            val cfgFile = File(context.filesDir, LAST_CONFIG_FILE)
+            if (!cfgFile.exists() || cfgFile.length() <= 10L) return null
+            val config = runCatching { cfgFile.readText() }.getOrNull() ?: return null
+            val prefs = context.getSharedPreferences(LAST_VPN_PREFS, Context.MODE_PRIVATE)
+            val perAppList = ArrayList(
+                (prefs.getString("perAppList", "") ?: "").split("\n").map { it.trim() }.filter { it.isNotEmpty() },
+            )
+            val chinaBypassList = ArrayList(
+                (prefs.getString("chinaBypassList", "") ?: "").split("\n").map { it.trim() }.filter { it.isNotEmpty() },
+            )
+            return Intent(context, OmniVpnService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_CORE, prefs.getString("core", "sing-box") ?: "sing-box")
+                putExtra(EXTRA_CONFIG, config)
+                putExtra(EXTRA_MIXED_PORT, prefs.getInt("mixedPort", 7890))
+                putExtra(EXTRA_NODE_NAME, prefs.getString("nodeName", "OmniVPN") ?: "OmniVPN")
+                putExtra(EXTRA_PROXY_MODE, prefs.getString("proxyMode", "rule") ?: "rule")
+                putExtra(EXTRA_BYPASS_CHINA_APPS, prefs.getBoolean("bypassChinaApps", true))
+                putExtra(EXTRA_PER_APP_MODE, prefs.getString("perAppMode", "off") ?: "off")
+                putStringArrayListExtra(EXTRA_PER_APP_LIST, perAppList)
+                putStringArrayListExtra(EXTRA_CHINA_BYPASS_LIST, chinaBypassList)
+            }
+        }
+
+        fun requestTileRefresh(context: Context) {
+            runCatching {
+                TileService.requestListeningState(
+                    context,
+                    ComponentName(context, OmniTileService::class.java),
+                )
+            }
+        }
 
         fun formatRate(bytesPerSec: Long): String {
             if (bytesPerSec <= 0) return "0 B/s"
@@ -101,6 +183,7 @@ class OmniVpnService : VpnService() {
             ACTION_STOP -> {
                 stopTunnel()
                 runCatching { onStoppedListener?.invoke() }
+                requestTileRefresh(applicationContext)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     stopForeground(STOP_FOREGROUND_REMOVE)
                 } else {
@@ -141,12 +224,28 @@ class OmniVpnService : VpnService() {
                 val chinaBypassList = intent.getStringArrayListExtra(EXTRA_CHINA_BYPASS_LIST) ?: arrayListOf()
                 currentNodeName = nodeName
                 connectedAtMs = System.currentTimeMillis()
+                saveLastProfile(
+                    applicationContext,
+                    core,
+                    config,
+                    mixedPort,
+                    nodeName,
+                    proxyMode,
+                    bypassChinaApps,
+                    perAppMode,
+                    ArrayList(perAppList),
+                    ArrayList(chinaBypassList),
+                )
                 startForeground(
                     NOTIF_ID,
                     buildNotification(nodeName, "proxy  · 正在建立隧道...", "OmniVPN 后台常驻管理已就绪"),
                 )
                 FloatingSpeedService.syncWithPreference(applicationContext)
                 startTunnel(core, config, mixedPort, nodeName, proxyMode, bypassChinaApps, perAppMode, perAppList, chinaBypassList)
+                if (AndroidCoreEngine.isRunning) {
+                    runCatching { onStartedListener?.invoke(nodeName) }
+                }
+                requestTileRefresh(applicationContext)
             }
         }
         return START_STICKY

@@ -58,6 +58,9 @@ class OmniJsBridge(
         OmniVpnService.onStoppedListener = {
             onDispatchWebEvent("omni-vpn-stopped", "{}")
         }
+        OmniVpnService.onStartedListener = { nodeName ->
+            onDispatchWebEvent("omni-vpn-started", JSONObject().put("nodeName", nodeName).toString())
+        }
         FloatingSpeedService.onStateChangedListener = { showing ->
             onDispatchWebEvent("omni-floating-changed", JSONObject().put("enabled", showing).toString())
         }
@@ -245,8 +248,8 @@ class OmniJsBridge(
 
             "getAppVersion" -> {
                 val ver = runCatching {
-                    activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "1.0.4"
-                }.getOrDefault("1.0.4")
+                    activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "1.0.5"
+                }.getOrDefault("1.0.5")
                 val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
                 JSONObject().put("ok", true).put("version", ver).put("abi", abi).toString()
             }
@@ -358,6 +361,7 @@ class OmniJsBridge(
                     .put("ok", true)
                     .put("running", AndroidCoreEngine.isRunning)
                     .put("alive", AndroidCoreEngine.isCoreAlive())
+                    .put("nodeName", AndroidCoreEngine.activeNodeName)
                     .put("lastError", AndroidCoreEngine.lastError ?: "")
                     .toString()
             }
@@ -486,7 +490,7 @@ class OmniJsBridge(
             conn.readTimeout = (connectTimeoutMs + 5000).coerceIn(4000, 20000)
             val upper = methodName.uppercase()
             conn.requestMethod = if (upper == "PATCH") "POST" else upper
-            conn.setRequestProperty("User-Agent", "OmniVPN-Sync/1.0.4")
+            conn.setRequestProperty("User-Agent", "OmniVPN-Sync/1.0.5")
             if (headersObj != null) {
                 val keys = headersObj.keys()
                 while (keys.hasNext()) {
@@ -697,7 +701,7 @@ class OmniJsBridge(
                         c.connectTimeout = 12000
                         c.readTimeout = 20000
                         c.requestMethod = "GET"
-                        c.setRequestProperty("User-Agent", "OmniVPN-Updater/1.0.4")
+                        c.setRequestProperty("User-Agent", "OmniVPN-Updater/1.0.5")
                         c.setRequestProperty("Accept", "*/*")
                         if (authToken.isNotBlank() && redirects == 0) {
                             c.setRequestProperty("Authorization", "Bearer $authToken")
@@ -943,7 +947,7 @@ class OmniJsBridge(
             conn.connectTimeout = timeoutMs
             conn.readTimeout = timeoutMs
             conn.requestMethod = "GET"
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) OmniVPN/1.0.4")
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) OmniVPN/1.0.5")
             val code = conn.responseCode
             val ms = maxOf(1, (System.currentTimeMillis() - start).toInt())
             out.put("ok", code in 200..399)

@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -25,10 +26,16 @@ import androidx.core.view.WindowInsetsCompat
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import com.omnivpn.app.bridge.OmniJsBridge
+import com.omnivpn.app.core.AndroidCoreEngine
 import com.omnivpn.app.vpn.FloatingSpeedService
+import com.omnivpn.app.vpn.OmniVpnService
 import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
+    companion object {
+        const val EXTRA_AUTO_CONNECT_LAST = "auto_connect_last"
+    }
+
     private lateinit var webView: WebView
     private lateinit var jsBridge: OmniJsBridge
     private var pendingVpnStart: (() -> Unit)? = null
@@ -207,8 +214,12 @@ class MainActivity : AppCompatActivity() {
         if (::webView.isInitialized) {
             webView.post {
                 val detail = JSONObject().put("enabled", floatingActive).toString()
+                val vpnDetail = JSONObject()
+                    .put("connected", AndroidCoreEngine.isRunning)
+                    .put("nodeName", AndroidCoreEngine.activeNodeName)
+                    .toString()
                 webView.evaluateJavascript(
-                    "window.dispatchEvent(new CustomEvent('omni-floating-changed', { detail: $detail }));window.dispatchEvent(new CustomEvent('omni-permissions-refresh'));",
+                    "window.dispatchEvent(new CustomEvent('omni-floating-changed', { detail: $detail }));window.dispatchEvent(new CustomEvent('omni-vpn-sync', { detail: $vpnDetail }));window.dispatchEvent(new CustomEvent('omni-permissions-refresh'));",
                     null,
                 )
             }
@@ -222,6 +233,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleIncomingIntent(intent: Intent?, dispatchNow: Boolean) {
         if (intent == null) return
+        if (intent.getBooleanExtra(EXTRA_AUTO_CONNECT_LAST, false)) {
+            intent.removeExtra(EXTRA_AUTO_CONNECT_LAST)
+            val resumeIntent = OmniVpnService.buildResumeIntent(this)
+            if (resumeIntent != null && !AndroidCoreEngine.isRunning) {
+                val prep = VpnService.prepare(this)
+                if (prep != null) {
+                    pendingVpnStart = { startForegroundService(resumeIntent) }
+                    vpnPermissionLauncher.launch(prep)
+                } else {
+                    startForegroundService(resumeIntent)
+                }
+            }
+        }
         val incoming = when (intent.action) {
             Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
             Intent.ACTION_VIEW -> intent.dataString

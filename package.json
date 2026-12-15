@@ -1,6 +1,6 @@
 {
   "name": "omnivpn",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "private": true,
   "license": "AGPL-3.0-or-later",
   "description": "OmniVPN - Cross-platform multi-core proxy & self-hosted VPN platform with 8-platform real unlock testing and E2EE multi-device sync",
