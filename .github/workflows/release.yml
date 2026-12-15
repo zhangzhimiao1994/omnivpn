@@ -224,7 +224,8 @@ jobs:
           TAG="${{ inputs.tag || github.ref_name }}"
           VER="${TAG#v}"
           gradle -p apps/android assembleRelease --no-daemon
-          CERT_INFO=$(keytool -printcert -jarfile apps/android/app/build/outputs/apk/release/app-release.apk)
+          APKSIGNER=$(ls -1 "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/apksigner | sort -V | tail -n 1)
+          CERT_INFO=$("$APKSIGNER" verify --print-certs apps/android/app/build/outputs/apk/release/app-release.apk)
           echo "$CERT_INFO"
           echo "$CERT_INFO" | grep -q "CN=OmniVPN"
           mkdir -p android-dist
