@@ -816,7 +816,9 @@ function createLocalCoreBridge(): PlatformBridge {
         state.status.connected &&
         (prev.bypassChinaApps !== settings.bypassChinaApps ||
           prev.routingStrategy !== settings.routingStrategy ||
+          prev.scenarioSplitMode !== settings.scenarioSplitMode ||
           prev.adblockEnabled !== settings.adblockEnabled ||
+          prev.strictAdblock !== settings.strictAdblock ||
           prev.sniffing !== settings.sniffing ||
           prev.domesticDns !== settings.domesticDns ||
           prev.remoteDns !== settings.remoteDns ||
@@ -1291,10 +1293,12 @@ function createLocalCoreBridge(): PlatformBridge {
     checkAppUpdate: async (): Promise<AppUpdateInfo> => {
       const cfg = state.settings.updater || { enabled: true, githubRepo: 'zhangzhimiao1994/omnivpn' };
       let currentVersion = APP_VERSION;
+      let arch: 'arm64' | 'x64' = 'arm64';
       if (window.omniAndroidBridge) {
         try {
-          const v = JSON.parse(window.omniAndroidBridge.invoke('getAppVersion', '{}')) as { version?: string };
+          const v = JSON.parse(window.omniAndroidBridge.invoke('getAppVersion', '{}')) as { version?: string; abi?: string };
           if (v.version) currentVersion = v.version;
+          if (v.abi) arch = v.abi.includes('arm64') ? 'arm64' : 'x64';
         } catch { /* ignore */ }
       }
 
@@ -1350,6 +1354,7 @@ function createLocalCoreBridge(): PlatformBridge {
           releaseJson,
           currentVersion,
           platform,
+          arch,
           mirrorPrefix: cfg.mirrorPrefix,
         });
       } catch (e) {

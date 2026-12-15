@@ -527,6 +527,8 @@ export interface AppSettings {
   proxyMode: ProxyMode;
   /** 智能分流策略：cn-direct（国内直连白名单，默认推荐）| gfw-proxy（仅海外/场景走代理，极速省流） */
   routingStrategy?: 'cn-direct' | 'gfw-proxy';
+  /** 防应用错乱出口策略：smart-rescue（默认推荐，海外默认单出口不串 IP，仅主节点受限时固定兜底）| unified（严格单出口）| per-scenario（多场景独立出口） */
+  scenarioSplitMode?: 'smart-rescue' | 'unified' | 'per-scenario';
   preferredCore: 'auto' | CoreType;
   mixedPort: number;
   socksPort?: number;
@@ -576,6 +578,8 @@ export interface AppSettings {
     useProxyToUpdate: boolean;
   };
   adblockEnabled: boolean;
+  /** 严格全网去广告（加载 geosite-category-ads-all，默认关闭避免误伤部分 App 开屏/小程序） */
+  strictAdblock?: boolean;
   perAppMode: 'off' | 'whitelist' | 'blacklist';
   perAppList: string[];
   bypassChinaApps?: boolean;

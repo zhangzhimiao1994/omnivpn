@@ -245,9 +245,10 @@ class OmniJsBridge(
 
             "getAppVersion" -> {
                 val ver = runCatching {
-                    activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "1.0.3"
-                }.getOrDefault("1.0.3")
-                JSONObject().put("ok", true).put("version", ver).toString()
+                    activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "1.0.4"
+                }.getOrDefault("1.0.4")
+                val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
+                JSONObject().put("ok", true).put("version", ver).put("abi", abi).toString()
             }
 
             "toggleFloatingWindow" -> {
@@ -485,7 +486,7 @@ class OmniJsBridge(
             conn.readTimeout = (connectTimeoutMs + 5000).coerceIn(4000, 20000)
             val upper = methodName.uppercase()
             conn.requestMethod = if (upper == "PATCH") "POST" else upper
-            conn.setRequestProperty("User-Agent", "OmniVPN-Sync/1.0.3")
+            conn.setRequestProperty("User-Agent", "OmniVPN-Sync/1.0.4")
             if (headersObj != null) {
                 val keys = headersObj.keys()
                 while (keys.hasNext()) {
@@ -656,13 +657,13 @@ class OmniJsBridge(
         if (mirrorPrefix.isNotBlank()) {
             addCandidate(urlStr, false, "自定义镜像")
         }
-        // 3. GitHub 直连
-        addCandidate(if (rawGithubUrl.isNotEmpty()) rawGithubUrl else urlStr, false, "GitHub 直连")
-        // 4. 内置公共加速镜像自动回退
+        // 3. 内置公共加速镜像优先于国内直连 GitHub，避免直连 GitHub 1KB/s 卡死
         if (rawGithubUrl.isNotEmpty()) {
             addCandidate("https://ghfast.top/$rawGithubUrl", false, "加速镜像 ghfast.top")
             addCandidate("https://gh-proxy.com/$rawGithubUrl", false, "加速镜像 gh-proxy.com")
         }
+        // 4. GitHub 直连兜底
+        addCandidate(if (rawGithubUrl.isNotEmpty()) rawGithubUrl else urlStr, false, "GitHub 直连")
 
         var succeeded = false
         var lastErr = "网络连接失败"
@@ -696,7 +697,7 @@ class OmniJsBridge(
                         c.connectTimeout = 12000
                         c.readTimeout = 20000
                         c.requestMethod = "GET"
-                        c.setRequestProperty("User-Agent", "OmniVPN-Updater/1.0.3")
+                        c.setRequestProperty("User-Agent", "OmniVPN-Updater/1.0.4")
                         c.setRequestProperty("Accept", "*/*")
                         if (authToken.isNotBlank() && redirects == 0) {
                             c.setRequestProperty("Authorization", "Bearer $authToken")
@@ -734,6 +735,8 @@ class OmniJsBridge(
                     var lastSpeedBytes = 0L
                     var lastSpeedMs = System.currentTimeMillis()
                     var currentSpeedBps = 0L
+                    var stallWindowStartMs = System.currentTimeMillis()
+                    var stallWindowBytes = 0L
 
                     activeConn.inputStream.use { input ->
                         FileOutputStream(tmpFile).use { output ->
@@ -744,8 +747,16 @@ class OmniJsBridge(
                                 if (read <= 0) break
                                 output.write(buf, 0, read)
                                 downloaded += read
+                                stallWindowBytes += read
 
                                 val now = System.currentTimeMillis()
+                                if (now - stallWindowStartMs >= 8000L) {
+                                    if (stallWindowBytes < 120_000L) {
+                                        throw IllegalStateException("当前线路过慢（<15 KB/s），自动切换下一线路")
+                                    }
+                                    stallWindowStartMs = now
+                                    stallWindowBytes = 0L
+                                }
                                 val pct = if (effectiveTotal > 0L) {
                                     ((downloaded * 100L) / effectiveTotal).toInt().coerceIn(0, 99)
                                 } else {
@@ -932,7 +943,7 @@ class OmniJsBridge(
             conn.connectTimeout = timeoutMs
             conn.readTimeout = timeoutMs
             conn.requestMethod = "GET"
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) OmniVPN/1.0.3")
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) OmniVPN/1.0.4")
             val code = conn.responseCode
             val ms = maxOf(1, (System.currentTimeMillis() - start).toInt())
             out.put("ok", code in 200..399)

@@ -16,6 +16,7 @@ data/
 # 同步分发产物
 apps/linux-daemon/public/
 apps/android/app/src/main/assets/web/
+apps/android/app/src/main/assets/rules/
 apps/ios/OmniVPN/Resources/web/
 apps/harmonyos/entry/src/main/resources/rawfile/web/
 

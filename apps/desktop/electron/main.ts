@@ -648,7 +648,9 @@ function registerIpc(): void {
     const needReload =
       runtimeStatus.connected &&
       (prev.routingStrategy !== settings.routingStrategy ||
+        prev.scenarioSplitMode !== settings.scenarioSplitMode ||
         prev.adblockEnabled !== settings.adblockEnabled ||
+        prev.strictAdblock !== settings.strictAdblock ||
         prev.sniffing !== settings.sniffing ||
         prev.domesticDns !== settings.domesticDns ||
         prev.remoteDns !== settings.remoteDns ||

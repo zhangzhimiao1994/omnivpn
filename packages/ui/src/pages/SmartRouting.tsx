@@ -18,6 +18,7 @@ import {
   DEFAULT_OVERRIDE_TEMPLATE,
   generateId,
   resolveScenarioNodes,
+  shouldScenarioRescue,
   simulateRouteDecision,
 } from '@omnivpn/core';
 
@@ -68,9 +69,12 @@ export const SmartRouting: React.FC<Props> = ({
         scenarios: state.scenarios,
         nodes: state.nodes,
         settings: state.settings,
+        activeNodeId: state.status.activeNodeId,
       })
     : null;
   const routingStrategy = state.settings.routingStrategy || 'cn-direct';
+  const splitMode = state.settings.scenarioSplitMode || 'smart-rescue';
+  const activeNode = state.nodes.find((n) => n.id === state.status.activeNodeId) || state.nodes[0];
 
   useEffect(() => {
     onGetMitmStatus().then(setMitmStatus).catch(() => {});
@@ -209,6 +213,42 @@ export const SmartRouting: React.FC<Props> = ({
           </div>
         </div>
 
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800/80">
+          <div>
+            <div className="font-semibold text-xs text-slate-200">
+              防应用错乱出口策略（避免同一 App 串多个国家 IP 触发验证码循环或掉登录）
+            </div>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              {splitMode === 'smart-rescue'
+                ? '真智能防错乱（推荐）：海外默认统一走当前主节点不串 IP；仅当前主节点受限（如香港用 ChatGPT）时自动固定兜底到单一解锁节点'
+                : splitMode === 'unified'
+                  ? '严格单出口（最稳）：所有海外流量严格统一走当前主节点，绝不拆分出口；国内流量走内置精确 geoip-cn / geosite-cn 直连'
+                  : '多场景独立出口（进阶）：各场景卡片分别绑定独立节点（固定选择，不 60 秒随机漂移）'}
+            </p>
+          </div>
+          <div className="inline-flex flex-wrap bg-slate-950 p-1 rounded-xl border border-slate-800 gap-1">
+            {(
+              [
+                { id: 'smart-rescue', label: '真智能防错乱（推荐）' },
+                { id: 'unified', label: '严格单出口（最稳）' },
+                { id: 'per-scenario', label: '多场景独立出口' },
+              ] as const
+            ).map((m) => (
+              <button
+                key={m.id}
+                onClick={() => onSaveSettings({ ...state.settings, scenarioSplitMode: m.id })}
+                className={`px-2.5 py-1.5 rounded-lg font-medium transition ${
+                  splitMode === m.id
+                    ? 'bg-cyan-500 text-slate-950'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="flex flex-wrap gap-2.5 pt-2 border-t border-slate-800/80">
           <label className="flex items-center gap-2 bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2 cursor-pointer">
             <input
@@ -217,7 +257,7 @@ export const SmartRouting: React.FC<Props> = ({
               onChange={(e) => onSaveSettings({ ...state.settings, bypassChinaApps: e.target.checked })}
               className="accent-emerald-400"
             />
-            <span>微信 / 支付宝 / 淘宝等 35 款国内 App 自动绕过（Android 0ms 原生直连）</span>
+            <span>微信 / 支付宝 / 淘宝等纯国内 App 自动绕过（Android 0ms 原生直连）</span>
           </label>
           <label className="flex items-center gap-2 bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2 cursor-pointer">
             <input
@@ -226,8 +266,19 @@ export const SmartRouting: React.FC<Props> = ({
               onChange={(e) => onSaveSettings({ ...state.settings, adblockEnabled: e.target.checked })}
               className="accent-rose-400"
             />
-            <span>广告与追踪域名拦截（geosite-ads）</span>
+            <span>基础广告拦截（仅纯广告联盟，防误伤）</span>
           </label>
+          {state.settings.adblockEnabled && (
+            <label className="flex items-center gap-2 bg-slate-950/70 border border-amber-500/30 rounded-xl px-3 py-2 cursor-pointer text-amber-200">
+              <input
+                type="checkbox"
+                checked={Boolean(state.settings.strictAdblock)}
+                onChange={(e) => onSaveSettings({ ...state.settings, strictAdblock: e.target.checked })}
+                className="accent-amber-400"
+              />
+              <span>严格全网去广告（geosite-ads，可能影响部分小程序/开屏）</span>
+            </label>
+          )}
           <label className="flex items-center gap-2 bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2 cursor-pointer">
             <input
               type="checkbox"
@@ -320,9 +371,18 @@ export const SmartRouting: React.FC<Props> = ({
 
             {sc.strategy === 'auto-best' && !sc.targetNodeId && (
               <div className="text-[11px] px-2.5 py-1.5 rounded-lg bg-slate-950/70 border border-slate-800/80 text-slate-300">
-                {autoPicked ? (
+                {splitMode === 'unified' ? (
+                  <span className="text-emerald-300">
+                    跟随主节点单出口（同 IP 不错乱）
+                  </span>
+                ) : splitMode === 'smart-rescue' && !shouldScenarioRescue(sc, activeNode) ? (
+                  <span className="text-emerald-300">
+                    当前主节点已支持 → 跟随主出口防串 IP
+                  </span>
+                ) : autoPicked ? (
                   <span>
-                    当前自动优选：<strong className="text-cyan-300">{autoPicked.emoji || ''} {autoPicked.name}</strong>
+                    {splitMode === 'smart-rescue' ? '主节点受限 → 固定兜底：' : '独立固定出口：'}
+                    <strong className="text-cyan-300">{autoPicked.emoji || ''} {autoPicked.name}</strong>
                     {autoPicked.metrics?.latencyMs && autoPicked.metrics.latencyMs > 0 ? ` · ${autoPicked.metrics.latencyMs}ms` : ''}
                   </span>
                 ) : (

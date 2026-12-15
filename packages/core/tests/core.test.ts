@@ -627,7 +627,7 @@ rules:
     expect(limiter.allow('5.6.7.8', 3000).allowed).toBe(true);
   });
 
-  it('智能分流：场景自动避开香港优选 AI 节点、微信域名与 IP 直连、双策略及 sing-box 规则集编译校验', () => {
+  it('智能分流防错乱：同源单出口、主节点受限固定兜底、绝不误判海外 IP 及 sing-box 规则集编译校验', () => {
     const hkNode: UnifiedNode = {
       id: 'hk1',
       name: '🇭🇰 香港高速',
@@ -652,27 +652,41 @@ rules:
     expect(picked.map((n) => n.id)).toEqual(['us1']);
 
     const settings = createDefaultSettings('android');
-    const wechatDomain = simulateRouteDecision('weixin.qq.com', { rules: [], scenarios: BUILTIN_SCENARIOS, nodes: [hkNode, usNode], settings });
+    const wechatDomain = simulateRouteDecision('weixin.qq.com', { rules: [], scenarios: BUILTIN_SCENARIOS, nodes: [hkNode, usNode], settings, activeNodeId: 'hk1' });
     expect(wechatDomain.target).toBe('DIRECT');
 
-    const wechatIp = simulateRouteDecision('101.226.142.171', { rules: [], scenarios: BUILTIN_SCENARIOS, nodes: [hkNode, usNode], settings });
+    // 微信上海核心 IP 段直连
+    const wechatIp = simulateRouteDecision('101.226.142.171', { rules: [], scenarios: BUILTIN_SCENARIOS, nodes: [hkNode, usNode], settings, activeNodeId: 'hk1' });
     expect(wechatIp.target).toBe('DIRECT');
 
-    const chatgpt = simulateRouteDecision('https://chatgpt.com/c/123', { rules: [], scenarios: BUILTIN_SCENARIOS, nodes: [hkNode, usNode], settings });
-    expect(chatgpt.target).toBe('PROXY');
-    expect(chatgpt.resolvedNode?.id).toBe('us1');
+    // 日本/海外云 IP 绝不能被粗粒度大网段误判为国内直连
+    const jpIp = simulateRouteDecision('116.193.100.1', { rules: [], scenarios: BUILTIN_SCENARIOS, nodes: [hkNode, usNode], settings, activeNodeId: 'hk1' });
+    expect(jpIp.target).toBe('PROXY');
 
-    const ad = simulateRouteDecision('doubleclick.net', { rules: [], scenarios: BUILTIN_SCENARIOS, nodes: [hkNode, usNode], settings });
-    expect(ad.target).toBe('REJECT');
+    // smart-rescue + 香港主节点 -> ChatGPT 触发固定兜底到 us1
+    const chatgptFromHk = simulateRouteDecision('https://chatgpt.com/c/123', { rules: [], scenarios: BUILTIN_SCENARIOS, nodes: [hkNode, usNode], settings, activeNodeId: 'hk1' });
+    expect(chatgptFromHk.target).toBe('PROXY');
+    expect(chatgptFromHk.resolvedNode?.id).toBe('us1');
 
-    const unknownCnDirect = simulateRouteDecision('random-overseas-site.org', { rules: [], scenarios: BUILTIN_SCENARIOS, nodes: [hkNode, usNode], settings: { ...settings, routingStrategy: 'cn-direct' } });
-    expect(unknownCnDirect.target).toBe('PROXY');
+    // smart-rescue + 美国主节点 -> ChatGPT 保持跟随主节点（绝不乱拆出口）
+    const chatgptFromUs = simulateRouteDecision('https://chatgpt.com/c/123', { rules: [], scenarios: BUILTIN_SCENARIOS, nodes: [hkNode, usNode], settings, activeNodeId: 'us1' });
+    expect(chatgptFromUs.resolvedNode?.id).toBe('us1');
+    expect(chatgptFromUs.reason).toContain('保持同出口 IP 一致');
 
-    const unknownGfwProxy = simulateRouteDecision('random-domestic-site.org', { rules: [], scenarios: BUILTIN_SCENARIOS, nodes: [hkNode, usNode], settings: { ...settings, routingStrategy: 'gfw-proxy' } });
+    // unified 严格单出口 -> 即使香港主节点也不拆分
+    const chatgptUnified = simulateRouteDecision('https://chatgpt.com/c/123', { rules: [], scenarios: BUILTIN_SCENARIOS, nodes: [hkNode, usNode], settings: { ...settings, scenarioSplitMode: 'unified' }, activeNodeId: 'hk1' });
+    expect(chatgptUnified.resolvedNode?.id).toBe('hk1');
+
+    // 仅当开启 adblockEnabled 时拦截广告域名
+    const adEnabled = simulateRouteDecision('doubleclick.net', { rules: [], scenarios: BUILTIN_SCENARIOS, nodes: [hkNode, usNode], settings: { ...settings, adblockEnabled: true }, activeNodeId: 'hk1' });
+    expect(adEnabled.target).toBe('REJECT');
+
+    const unknownGfwProxy = simulateRouteDecision('random-domestic-site.org', { rules: [], scenarios: BUILTIN_SCENARIOS, nodes: [hkNode, usNode], settings: { ...settings, routingStrategy: 'gfw-proxy' }, activeNodeId: 'hk1' });
     expect(unknownGfwProxy.target).toBe('DIRECT');
 
     if (isPro) {
-      const bundle = compileRuntimeBundle({
+      // 香港主节点 + smart-rescue：固定兜底到 us1（无 60s 漂移 urltest）且不含激进 ads 规则集
+      const bundleHk = compileRuntimeBundle({
         nodes: [hkNode, usNode],
         activeNodeId: 'hk1',
         chains: [],
@@ -680,13 +694,26 @@ rules:
         scenarios: BUILTIN_SCENARIOS,
         settings,
       });
-      const cfg = JSON.parse(bundle.configContent);
-      expect(cfg.outbounds.some((o: { tag: string }) => o.tag === 'SCENARIO-ai-services')).toBe(true);
-      expect(cfg.route.rules[0]).toEqual({ action: 'sniff', timeout: '300ms' });
-      expect(cfg.route.rule_set.some((rs: { tag: string }) => rs.tag === 'geosite-cn')).toBe(true);
-      expect(cfg.route.rule_set.some((rs: { tag: string }) => rs.tag === 'geoip-cn')).toBe(true);
-      expect(cfg.route.rule_set.some((rs: { tag: string }) => rs.tag === 'geosite-geolocation-!cn')).toBe(true);
-      expect(cfg.dns.independent_cache).toBe(true);
+      const cfgHk = JSON.parse(bundleHk.configContent);
+      expect(cfgHk.route.rules[0]).toEqual({ action: 'sniff', timeout: '300ms' });
+      expect(cfgHk.route.rules.some((r: { domain_suffix?: string[]; outbound?: string }) => r.domain_suffix?.includes('chatgpt.com') && r.outbound === 'us1')).toBe(true);
+      expect(cfgHk.route.rule_set.some((rs: { tag: string }) => rs.tag === 'geosite-cn')).toBe(true);
+      expect(cfgHk.route.rule_set.some((rs: { tag: string }) => rs.tag === 'geoip-cn')).toBe(true);
+      expect(cfgHk.route.rule_set.some((rs: { tag: string }) => rs.tag === 'geosite-geolocation-!cn')).toBe(true);
+      expect(cfgHk.route.rule_set.some((rs: { tag: string }) => rs.tag === 'geosite-category-ads-all')).toBe(false);
+      expect(cfgHk.dns.independent_cache).toBe(true);
+
+      // 美国主节点 + smart-rescue：ChatGPT 走 PROXY 单出口不拆 IP
+      const bundleUs = compileRuntimeBundle({
+        nodes: [hkNode, usNode],
+        activeNodeId: 'us1',
+        chains: [],
+        rules: [],
+        scenarios: BUILTIN_SCENARIOS,
+        settings,
+      });
+      const cfgUs = JSON.parse(bundleUs.configContent);
+      expect(cfgUs.route.rules.some((r: { domain_suffix?: string[]; outbound?: string }) => r.domain_suffix?.includes('chatgpt.com') && r.outbound === 'PROXY')).toBe(true);
     }
   });
 });

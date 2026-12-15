@@ -53,6 +53,13 @@ jobs:
           $exe = Get-ChildItem "sb-win" -Recurse -Filter "sing-box.exe" | Select-Object -First 1
           Copy-Item $exe.FullName "$dest/sing-box.exe" -Force
           & "$dest/sing-box.exe" version
+          $rulesDest = "$dest/rules"
+          New-Item -ItemType Directory -Force -Path $rulesDest | Out-Null
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs" -OutFile "$rulesDest/geosite-cn.srs"
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs" -OutFile "$rulesDest/geoip-cn.srs"
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-geolocation-!cn.srs" -OutFile "$rulesDest/geosite-geolocation-!cn.srs"
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs" -OutFile "$rulesDest/geosite-category-ads-all.srs"
+          Get-ChildItem $rulesDest | Format-Table Name, Length
       - run: npm run pack:win --workspace=@omnivpn/desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
@@ -89,7 +96,11 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: |
-          mkdir -p apps/desktop/resources/cores
+          mkdir -p apps/desktop/resources/cores/rules
+          curl -fSL "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs" -o apps/desktop/resources/cores/rules/geosite-cn.srs
+          curl -fSL "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs" -o apps/desktop/resources/cores/rules/geoip-cn.srs
+          curl -fSL "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-geolocation-!cn.srs" -o apps/desktop/resources/cores/rules/geosite-geolocation-!cn.srs
+          curl -fSL "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs" -o apps/desktop/resources/cores/rules/geosite-category-ads-all.srs
           curl -fSL "https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VER}/sing-box-${SING_BOX_VER}-darwin-arm64.tar.gz" -o sb-arm64.tar.gz
           tar -xzf sb-arm64.tar.gz
           cp "sing-box-${SING_BOX_VER}-darwin-arm64/sing-box" apps/desktop/resources/cores/sing-box
@@ -142,6 +153,12 @@ jobs:
           cp "sing-box-${SING_BOX_VER}-linux-amd64/sing-box" apps/desktop/resources/cores/sing-box
           chmod +x apps/desktop/resources/cores/sing-box
           ./apps/desktop/resources/cores/sing-box version
+          mkdir -p apps/desktop/resources/cores/rules
+          curl -fSL "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs" -o apps/desktop/resources/cores/rules/geosite-cn.srs
+          curl -fSL "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs" -o apps/desktop/resources/cores/rules/geoip-cn.srs
+          curl -fSL "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-geolocation-!cn.srs" -o apps/desktop/resources/cores/rules/geosite-geolocation-!cn.srs
+          curl -fSL "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs" -o apps/desktop/resources/cores/rules/geosite-category-ads-all.srs
+          ls -lh apps/desktop/resources/cores/rules/
       - run: npm run pack:linux --workspace=@omnivpn/desktop
       - run: npm run build:linux
       - run: npm run build:sync
@@ -203,6 +220,12 @@ jobs:
             chmod +x "apps/android/app/src/main/jniLibs/${ABI}/libsingbox.so"
           done
           ls -lh apps/android/app/libs/ apps/android/app/src/main/jniLibs/*/libsingbox.so
+          mkdir -p apps/android/app/src/main/assets/rules
+          curl -fSL "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs" -o apps/android/app/src/main/assets/rules/geosite-cn.srs
+          curl -fSL "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs" -o apps/android/app/src/main/assets/rules/geoip-cn.srs
+          curl -fSL "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-geolocation-!cn.srs" -o apps/android/app/src/main/assets/rules/geosite-geolocation-!cn.srs
+          curl -fSL "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs" -o apps/android/app/src/main/assets/rules/geosite-category-ads-all.srs
+          ls -lh apps/android/app/src/main/assets/rules/
       - name: Decode Android release keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -225,11 +248,16 @@ jobs:
           VER="${TAG#v}"
           gradle -p apps/android assembleRelease --no-daemon
           APKSIGNER=$(ls -1 "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/apksigner | sort -V | tail -n 1)
-          CERT_INFO=$("$APKSIGNER" verify --print-certs apps/android/app/build/outputs/apk/release/app-release.apk)
+          ARM64_APK="apps/android/app/build/outputs/apk/release/app-arm64-v8a-release.apk"
+          UNIV_APK="apps/android/app/build/outputs/apk/release/app-universal-release.apk"
+          CERT_INFO=$("$APKSIGNER" verify --print-certs "$ARM64_APK")
           echo "$CERT_INFO"
           echo "$CERT_INFO" | grep -q "CN=OmniVPN"
+          "$APKSIGNER" verify --print-certs "$UNIV_APK" | grep -q "CN=OmniVPN"
           mkdir -p android-dist
-          cp apps/android/app/build/outputs/apk/release/app-release.apk "android-dist/OmniVPN-${VER}-android.apk"
+          cp "$ARM64_APK" "android-dist/OmniVPN-${VER}-android-arm64.apk"
+          cp "$UNIV_APK" "android-dist/OmniVPN-${VER}-android.apk"
+          ls -lh android-dist/
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
@@ -268,7 +296,8 @@ jobs:
           | macOS (Apple Silicon) | \`OmniVPN-${VER}-mac-arm64.dmg\` | M 系列芯片（内置 arm64 sing-box） |
           | macOS (Intel) | \`OmniVPN-${VER}-mac-x64.dmg\` | Intel 芯片（内置 amd64 sing-box） |
           | Linux (x64) | \`OmniVPN-${VER}-linux-x86_64.AppImage\` / \`OmniVPN-${VER}-linux-amd64.deb\` | 桌面安装包（内置 sing-box） |
-          | Android | \`OmniVPN-${VER}-android.apk\` | 安卓安装包（内置 sing-box + TUN 转发 + 扫码） |
+          | Android (主流 64 位推荐) | \`OmniVPN-${VER}-android-arm64.apk\` | 约 28MB 精简版（内置 arm64 sing-box + TUN + 精确规则集） |
+          | Android (全架构通用) | \`OmniVPN-${VER}-android.apk\` | 全架构兼容版（老旧 32 位手机或模拟器使用） |
           | Linux / NAS 服务端 | \`omnivpn-linux-daemon-${TAG}.tar.gz\` | 无头守护进程与 Web 控制台 |
           | 加密同步服务端 | \`omnivpn-sync-server-${TAG}.tar.gz\` | 自建同步中枢 |
 

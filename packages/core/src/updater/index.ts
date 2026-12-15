@@ -4,7 +4,7 @@
  */
 import type { PlatformOS } from '../types/index.js';
 
-export const APP_VERSION = '1.0.3';
+export const APP_VERSION = '1.0.4';
 
 export const DEFAULT_GITHUB_MIRRORS = [
   'https://ghfast.top/',
@@ -67,7 +67,21 @@ export function selectReleaseAssetForPlatform(
 ): GitHubReleaseAsset | undefined {
   const lower = (s: string) => s.toLowerCase();
   if (platform === 'android') {
-    return assets.find((a) => lower(a.name).endsWith('.apk'));
+    if (arch === 'arm64') {
+      return (
+        assets.find((a) => lower(a.name).includes('arm64') && lower(a.name).endsWith('.apk')) ||
+        assets.find((a) => lower(a.name).endsWith('.apk'))
+      );
+    }
+    return (
+      assets.find(
+        (a) =>
+          lower(a.name).endsWith('.apk') &&
+          !lower(a.name).includes('arm64') &&
+          !lower(a.name).includes('armeabi') &&
+          !lower(a.name).includes('x86'),
+      ) || assets.find((a) => lower(a.name).endsWith('.apk'))
+    );
   }
   if (platform === 'windows') {
     return (

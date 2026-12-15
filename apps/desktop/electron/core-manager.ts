@@ -378,10 +378,39 @@ export class CoreProcessManager {
       }
     }
 
-    // 2. 写出主内核配置文件
+    // 2. 写出主内核配置文件（sing-box 优先将官方 rule_set 指向随安装包内置的本地精确 .srs 文件）
     const ext = bundle.configFormat;
     const configPath = path.join(this.runtimeDir, `active-${bundle.primaryCore}.${ext}`);
-    fs.writeFileSync(configPath, bundle.configContent, 'utf8');
+    let finalConfigContent = bundle.configContent;
+    if (bundle.primaryCore === 'sing-box' && this.bundledCoresDir) {
+      try {
+        const parsed = JSON.parse(bundle.configContent) as {
+          route?: { rule_set?: Array<Record<string, unknown>> };
+        };
+        const ruleSets = parsed.route?.rule_set;
+        if (Array.isArray(ruleSets)) {
+          let localCount = 0;
+          for (const rs of ruleSets) {
+            const tag = typeof rs.tag === 'string' ? rs.tag : '';
+            if (!tag) continue;
+            const localPath = path.join(this.bundledCoresDir, 'rules', `${tag}.srs`);
+            if (fs.existsSync(localPath) && fs.statSync(localPath).size > 0) {
+              rs.type = 'local';
+              rs.format = 'binary';
+              rs.path = localPath;
+              delete rs.url;
+              delete rs.download_detour;
+              localCount++;
+            }
+          }
+          if (localCount > 0) {
+            finalConfigContent = JSON.stringify(parsed, null, 2);
+            this.appendLog(`已加载 ${localCount} 份桌面端内置离线精确规则集 (.srs)`);
+          }
+        }
+      } catch { /* 保持原配置 */ }
+    }
+    fs.writeFileSync(configPath, finalConfigContent, 'utf8');
 
     const binPath = this.findCoreBinary(bundle.primaryCore);
     if (!binPath) {

@@ -119,8 +119,9 @@ object AndroidCoreEngine {
         activeMixedPort = mixedPort
         if (nodeName.isNotBlank()) activeNodeName = nodeName
 
-        // 1. 预处理 Android sing-box 配置：移除 tun/fakeip、关闭 auto_detect_interface、规范稳定 DNS
-        val preparedConfig = sanitizeAndroidSingBoxConfig(configContent, mixedPort)
+        // 1. 释放内置离线精确规则集 (.srs) 并预处理 Android sing-box 配置
+        val rulesDir = ensureBundledRuleSets(context)
+        val preparedConfig = sanitizeAndroidSingBoxConfig(configContent, mixedPort, rulesDir = rulesDir)
         val configFile = File(context.filesDir, "active-sing-box.json")
         configFile.writeText(preparedConfig)
         appendLog("已写入 Android 内核配置 (${preparedConfig.length} 字节), mixedPort=$mixedPort, tunFd=$tunFd")
@@ -244,7 +245,8 @@ object AndroidCoreEngine {
         if (!singBoxBin.exists()) return false
         return try {
             singBoxBin.setExecutable(true, false)
-            val prepared = sanitizeAndroidSingBoxConfig(configContent, probeMixedPort, probeApiPort)
+            val rulesDir = ensureBundledRuleSets(context)
+            val prepared = sanitizeAndroidSingBoxConfig(configContent, probeMixedPort, probeApiPort, rulesDir)
             val cfgFile = File(context.filesDir, "probe-sing-box.json")
             cfgFile.writeText(prepared)
             val pb = ProcessBuilder(singBoxBin.absolutePath, "run", "-c", cfgFile.absolutePath)
@@ -341,13 +343,36 @@ object AndroidCoreEngine {
             .put("timestamp", now)
     }
 
+    /** 将随 APK 打包的官方精确 .srs 二进制规则集释放到 filesDir/rules/，0ms 离线精确匹配中国域名/IP */
+    private fun ensureBundledRuleSets(context: Context): File {
+        val rulesDir = File(context.filesDir, "rules").apply { mkdirs() }
+        runCatching {
+            val assetFiles = context.assets.list("rules") ?: emptyArray()
+            for (name in assetFiles) {
+                if (!name.endsWith(".srs")) continue
+                val dest = File(rulesDir, name)
+                if (dest.exists() && dest.length() > 0L) continue
+                context.assets.open("rules/$name").use { input ->
+                    dest.outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+        }
+        return rulesDir
+    }
+
     /**
      * 针对 Android 沙盒环境修正 sing-box 1.14 配置：
      * 1. 移除 tun 入站（由 VpnService + hev-socks5-tunnel 接管），强制保留 127.0.0.1:<mixedPort>
      * 2. 关闭 route.auto_detect_interface（避免 Android 11+ SELinux 阻止 RTNETLINK）
-     * 3. 规范 DNS 为 UDP (8.8.8.8 经 PROXY + 223.5.5.5 直连)，彻底去除无 TUN 场景下的 fakeip 干扰
+     * 3. 优先将官方 rule_set 指向随包内置的本地精确 .srs 文件，0ms 离线生效且无误判
+     * 4. 规范 DNS 为独立缓存国内外分离 UDP DNS，避免国内 App 绕道海外解析
      */
-    private fun sanitizeAndroidSingBoxConfig(rawConfig: String, mixedPort: Int, clashApiPortOverride: Int = 0): String {
+    private fun sanitizeAndroidSingBoxConfig(
+        rawConfig: String,
+        mixedPort: Int,
+        clashApiPortOverride: Int = 0,
+        rulesDir: File? = null,
+    ): String {
         return try {
             val root = JSONObject(rawConfig)
 
@@ -379,10 +404,33 @@ object AndroidCoreEngine {
             }
             root.put("inbounds", filtered)
 
-            // 2. 路由修正：Android 沙盒关闭 auto_detect_interface
+            // 2. 路由修正：Android 沙盒关闭 auto_detect_interface，优先将 rule_set 切换为本地内置 .srs
             val route = root.optJSONObject("route") ?: JSONObject()
             route.put("auto_detect_interface", false)
             route.put("default_domain_resolver", "local-dns")
+            if (rulesDir != null) {
+                val rsArr = route.optJSONArray("rule_set")
+                var localCount = 0
+                if (rsArr != null) {
+                    for (i in 0 until rsArr.length()) {
+                        val item = rsArr.optJSONObject(i) ?: continue
+                        val tag = item.optString("tag", "")
+                        if (tag.isBlank()) continue
+                        val localFile = File(rulesDir, "$tag.srs")
+                        if (localFile.exists() && localFile.length() > 0L) {
+                            item.put("type", "local")
+                            item.put("format", "binary")
+                            item.put("path", localFile.absolutePath)
+                            item.remove("url")
+                            item.remove("download_detour")
+                            localCount++
+                        }
+                    }
+                }
+                if (localCount > 0 && clashApiPortOverride == 0) {
+                    appendLog("已加载 $localCount 份本地离线精确规则集 (geoip-cn / geosite-cn)")
+                }
+            }
             root.put("route", route)
 
             // 3. DNS 修正：使用稳定 UDP DNS 并按国内外分流，避免国内 App 绕道海外解析

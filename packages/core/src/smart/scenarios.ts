@@ -26,19 +26,10 @@ export const CHINA_DIRECT_DOMAIN_SUFFIXES: string[] = [
   'dingtalk.com', 'feishu.cn', 'larkoffice.com', 'wps.cn', 'csdn.net', 'gitee.com', '12306.cn',
 ];
 
-/** 中国大陆核心运营商与微信/腾讯/阿里/字节/百度高频 IPv4 网段（离线兜底，解决微信 MMTLS 无 SNI 直连 IP 绕路问题） */
+/** 100% 确认仅属中国大陆的窄范围 DNS 与微信核心 IPv4 兜底段（绝不使用会误伤日/新/港/韩的粗粒度 /9 /10 大网段；全量精确中国 IP 由内置离线 geoip-cn.srs 负责） */
 export const CHINA_DIRECT_IP_CIDRS: string[] = [
-  '1.12.0.0/14', '1.80.0.0/13', '14.112.0.0/12', '27.0.0.0/10', '36.0.0.0/10',
-  '39.96.0.0/12', '42.80.0.0/12', '43.128.0.0/11', '47.92.0.0/14', '49.4.0.0/14',
-  '49.64.0.0/11', '58.0.0.0/10', '59.32.0.0/11', '60.0.0.0/10', '61.128.0.0/10',
-  '101.32.0.0/15', '101.80.0.0/12', '101.224.0.0/13', '109.244.0.0/16', '110.240.0.0/13',
-  '111.0.0.0/10', '112.0.0.0/10', '113.0.0.0/10', '114.64.0.0/10', '115.192.0.0/10',
-  '116.128.0.0/9', '117.0.0.0/9', '118.112.0.0/12', '119.0.0.0/10', '120.0.0.0/10',
-  '121.0.0.0/10', '122.0.0.0/10', '123.0.0.0/10', '124.0.0.0/10', '125.0.0.0/10',
-  '139.196.0.0/14', '139.224.0.0/14', '140.205.0.0/16', '140.206.0.0/15',
-  '180.96.0.0/11', '180.152.0.0/13', '182.80.0.0/12', '183.0.0.0/10',
-  '202.96.0.0/12', '218.0.0.0/10', '219.128.0.0/11', '220.160.0.0/11',
-  '221.0.0.0/10', '222.0.0.0/10', '223.0.0.0/10',
+  '223.5.5.5/32', '223.6.6.6/32', '119.29.29.29/32', '114.114.114.114/32', '180.76.76.76/32',
+  '101.226.0.0/16', '101.227.0.0/16', '183.3.224.0/19', '14.17.32.0/19', '14.18.175.0/24',
 ];
 
 /** Android 智能分流模式下默认内核级绕过的国内主流 App 包名（零延迟原生直连，彻底杜绝微信/支付/出行卡顿） */
@@ -65,7 +56,6 @@ export const CHINA_BYPASS_ANDROID_PACKAGES: string[] = [
   'com.sdu.didi.psnger',           // 滴滴出行
   'com.MobileTicket',              // 铁路 12306
   'com.alibaba.android.rimet',     // 钉钉
-  'com.ss.android.lark',           // 飞书
   'com.netease.cloudmusic',        // 网易云音乐
   'com.tencent.qqmusic',           // QQ 音乐
   'com.zhihu.android',             // 知乎
@@ -76,7 +66,6 @@ export const CHINA_BYPASS_ANDROID_PACKAGES: string[] = [
   'com.android.bankabc',           // 农业银行
   'com.chinamworld.bocmbci',       // 中国银行
   'ctrip.android.view',            // 携程
-  'cn.wps.moffice_eng',            // WPS
   'com.xiaomi.market',             // 小米应用商店
   'com.huawei.appmarket',          // 华为应用市场
   'com.bbk.appstore',              // vivo 应用商店
@@ -193,9 +182,12 @@ export const BUILTIN_SCENARIOS: ScenarioProfile[] = [
       { type: 'DOMAIN-SUFFIX', value: 'chatgpt.com' },
       { type: 'DOMAIN-SUFFIX', value: 'oaistatic.com' },
       { type: 'DOMAIN-SUFFIX', value: 'oaiusercontent.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'auth0.openai.com' },
       { type: 'DOMAIN-SUFFIX', value: 'anthropic.com' },
       { type: 'DOMAIN-SUFFIX', value: 'claude.ai' },
+      { type: 'DOMAIN-SUFFIX', value: 'claudeusercontent.com' },
       { type: 'DOMAIN-SUFFIX', value: 'gemini.google.com' },
+      { type: 'DOMAIN-SUFFIX', value: 'aistudio.google.com' },
       { type: 'DOMAIN-SUFFIX', value: 'generativelanguage.googleapis.com' },
       { type: 'DOMAIN-SUFFIX', value: 'grok.com' },
       { type: 'DOMAIN-SUFFIX', value: 'x.ai' },
@@ -364,6 +356,7 @@ export function createDefaultSettings(platform: PlatformOS = 'windows'): AppSett
   return {
     proxyMode: 'rule',
     routingStrategy: 'cn-direct',
+    scenarioSplitMode: 'smart-rescue',
     preferredCore: 'auto',
     mixedPort: 7890,
     socksPort: 7891,
@@ -399,7 +392,8 @@ export function createDefaultSettings(platform: PlatformOS = 'windows'): AppSett
       geositeUrl: 'https://github.com/SagerNet/sing-geosite/releases/latest/download/geosite.db',
       useProxyToUpdate: true,
     },
-    adblockEnabled: true,
+    adblockEnabled: false,
+    strictAdblock: false,
     perAppMode: 'off',
     perAppList: [],
     bypassChinaApps: true,
@@ -508,6 +502,34 @@ export function resolveScenarioNodes(scenario: ScenarioProfile, nodes: UnifiedNo
   return [...candidates].sort((a, b) => scoreForScenario(b) - scoreForScenario(a));
 }
 
+/**
+ * 判断在「真智能防错乱 (smart-rescue)」模式下，当前主节点是否明确无法访问该场景而需要兜底分流：
+ * - 若主节点本身已支持（例如美/新/日节点访问 AI），返回 false，保持海外统一单出口绝不乱拆串 IP；
+ * - 仅当主节点命中排除地区（如香港/俄罗斯访问 AI）或实测明确被封锁时才返回 true。
+ */
+export function shouldScenarioRescue(
+  scenario: ScenarioProfile,
+  activeNode: UnifiedNode | undefined,
+): boolean {
+  if (scenario.strategy !== 'auto-best' || scenario.targetNodeId || !activeNode) return false;
+  const matchesRegion = (node: UnifiedNode, region: string) =>
+    (node.region || '').includes(region) || node.name.includes(region);
+  if (scenario.excludedRegions?.some((r) => matchesRegion(activeNode, r))) {
+    return true;
+  }
+  const details = activeNode.metrics?.unlockDetails || [];
+  if (details.length > 0) {
+    if (scenario.id === 'ai-services') {
+      const aiItems = details.filter((d) => ['claude', 'chatgpt', 'gemini'].includes(d.id));
+      if (aiItems.length > 0 && aiItems.every((d) => d.status === 'blocked')) return true;
+    } else if (scenario.id === 'streaming') {
+      const stItems = details.filter((d) => ['netflix', 'youtube', 'tiktok'].includes(d.id));
+      if (stItems.length > 0 && stItems.every((d) => d.status === 'blocked')) return true;
+    }
+  }
+  return false;
+}
+
 function ipv4ToInt(ip: string): number | null {
   const parts = ip.trim().split('.');
   if (parts.length !== 4) return null;
@@ -559,9 +581,10 @@ export function simulateRouteDecision(
     scenarios: ScenarioProfile[];
     nodes: UnifiedNode[];
     settings: AppSettings;
+    activeNodeId?: string;
   },
 ): RouteSimulationResult {
-  const { rules, scenarios, nodes, settings } = params;
+  const { rules, scenarios, nodes, settings, activeNodeId } = params;
   let host = rawInput.trim().toLowerCase();
   if (!host) {
     return { target: 'DIRECT', matchedBy: '空输入', outboundLabel: '请输入域名或 IP', reason: '请输入待测试的域名、网址或 IPv4 地址' };
@@ -635,14 +658,47 @@ export function simulateRouteDecision(
         reason: `场景「${sc.name}」已绑定指定节点`,
       };
     }
+    const splitMode = settings.scenarioSplitMode || 'smart-rescue';
+    const activeNode = (activeNodeId ? nodeMap.get(activeNodeId) : undefined) || nodes[0];
+    if (splitMode === 'unified') {
+      return {
+        target: 'PROXY',
+        matchedBy: `场景「${sc.name}」(${hit.value})`,
+        outboundLabel: activeNode ? `主节点单出口：${activeNode.name}` : '主代理 (PROXY)',
+        resolvedNode: activeNode,
+        reason: '严格单出口模式：所有海外流量同 IP 出口，绝不串 IP 导致应用错乱',
+      };
+    }
+    if (splitMode === 'smart-rescue') {
+      const needRescue = shouldScenarioRescue(sc, activeNode);
+      if (!needRescue) {
+        return {
+          target: 'PROXY',
+          matchedBy: `场景「${sc.name}」(${hit.value})`,
+          outboundLabel: activeNode ? `跟随主节点：${activeNode.name}` : '主代理 (PROXY)',
+          resolvedNode: activeNode,
+          reason: '当前主节点已支持该服务，保持同出口 IP 一致防验证码循环与应用错乱',
+        };
+      }
+      const rescueNode = resolveScenarioNodes(sc, nodes)[0];
+      return {
+        target: 'PROXY',
+        matchedBy: `场景「${sc.name}」(${hit.value})`,
+        outboundLabel: rescueNode ? `受限固定兜底：${rescueNode.name}` : '主代理 (PROXY)',
+        resolvedNode: rescueNode,
+        reason: rescueNode
+          ? `检测到当前主节点地区受限，自动固定兜底至「${rescueNode.name}」（不频繁切 IP）`
+          : '当前无匹配解锁节点，回退至主代理',
+      };
+    }
     const autoBest = resolveScenarioNodes(sc, nodes)[0];
     return {
       target: 'PROXY',
       matchedBy: `场景「${sc.name}」(${hit.value})`,
-      outboundLabel: autoBest ? `场景优选：${autoBest.name}` : '主代理 (PROXY)',
+      outboundLabel: autoBest ? `场景独立出口：${autoBest.name}` : '主代理 (PROXY)',
       resolvedNode: autoBest,
       reason: autoBest
-        ? `自动避开受限地区并优选「${autoBest.name}」`
+        ? `多场景独立出口模式：固定路由至「${autoBest.name}」`
         : '当前无匹配优选节点，自动回退至主代理组',
     };
   }
