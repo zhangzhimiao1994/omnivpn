@@ -1,0 +1,448 @@
+/**
+ * 全功能高级设置中心（6 大分组：端口接入 / TUN 路由 / DNS 与 Hosts / 协议增强抗封锁 / Geo 规则库与测速 / 隐私外观与备份）
+ */
+import React, { useRef, useState } from 'react';
+import { Copy, Download, Plus, RefreshCw, Settings as SettingsIcon, Trash2, Upload } from 'lucide-react';
+import { APP_VERSION } from '@omnivpn/core';
+import type { AppSettings, AppUpdateInfo, UpdateDownloadProgress } from '@omnivpn/core';
+import { formatBytes } from '../bridge/client';
+
+interface Props {
+  settings: AppSettings;
+  updateInfo: AppUpdateInfo | null;
+  updateProgress: UpdateDownloadProgress | null;
+  checkingUpdate: boolean;
+  installingUpdate: boolean;
+  onSave: (settings: AppSettings) => void;
+  onExportBackup: () => Promise<string>;
+  onImportBackup: (json: string) => Promise<void>;
+  onCheckUpdate: () => Promise<void>;
+  onInstallUpdate: (info: AppUpdateInfo) => Promise<void>;
+}
+
+export const Settings: React.FC<Props> = ({
+  settings,
+  updateInfo,
+  updateProgress,
+  checkingUpdate,
+  installingUpdate,
+  onSave,
+  onExportBackup,
+  onImportBackup,
+  onCheckUpdate,
+  onInstallUpdate,
+}) => {
+  const [hostDomain, setHostDomain] = useState('');
+  const [hostIp, setHostIp] = useState('');
+  const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
+  const backupRef = useRef<HTMLInputElement | null>(null);
+
+  const copyTerminalCmd = (shell: 'bash' | 'powershell') => {
+    const port = settings.mixedPort;
+    const cmd =
+      shell === 'powershell'
+        ? `$env:HTTP_PROXY="http://127.0.0.1:${port}"; $env:HTTPS_PROXY="http://127.0.0.1:${port}"; $env:ALL_PROXY="socks5://127.0.0.1:${port}"`
+        : `export http_proxy=http://127.0.0.1:${port} https_proxy=http://127.0.0.1:${port} all_proxy=socks5://127.0.0.1:${port}`;
+    navigator.clipboard?.writeText(cmd);
+    setCopiedCmd(shell);
+    setTimeout(() => setCopiedCmd(null), 1800);
+  };
+
+  const addCustomHost = () => {
+    if (!hostDomain.trim() || !hostIp.trim()) return;
+    onSave({
+      ...settings,
+      customHosts: { ...(settings.customHosts || {}), [hostDomain.trim()]: hostIp.trim() },
+    });
+    setHostDomain('');
+    setHostIp('');
+  };
+
+  const handleExportBackup = async () => {
+    const json = await onExportBackup();
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `omnivpn-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="space-y-5 text-xs">
+      <input
+        ref={backupRef}
+        type="file"
+        accept=".json"
+        className="hidden"
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          if (!file) return;
+          await onImportBackup(await file.text());
+          e.target.value = '';
+        }}
+      />
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold flex items-center gap-2">
+            <SettingsIcon className="w-5 h-5 text-cyan-400" />
+            全功能高级设置中心
+          </h1>
+          <p className="text-slate-400">
+            涵盖 Clash Verge / v2rayN / Exclave / NekoBox / Surge 全部核心参数，修改后即时同步编译到底层多内核
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <button onClick={handleExportBackup} className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 px-3 py-2 rounded-xl">
+            <Download className="w-3.5 h-3.5 text-cyan-400" /> 导出全量备份
+          </button>
+          <button onClick={() => backupRef.current?.click()} className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 px-3 py-2 rounded-xl">
+            <Upload className="w-3.5 h-3.5 text-emerald-400" /> 恢复备份
+          </button>
+        </div>
+      </div>
+
+      {/* 1. 端口、局域网与终端代理命令 */}
+      <div className="glass-card p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-cyan-300">1. 本地端口、局域网共享与终端快捷代理</h2>
+          <div className="flex gap-2">
+            <button onClick={() => copyTerminalCmd('powershell')} className="flex items-center gap-1 bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded-lg">
+              <Copy className="w-3 h-3 text-cyan-400" />
+              {copiedCmd === 'powershell' ? '已复制 PowerShell' : '复制 PowerShell 代理命令'}
+            </button>
+            <button onClick={() => copyTerminalCmd('bash')} className="flex items-center gap-1 bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded-lg">
+              <Copy className="w-3 h-3 text-emerald-400" />
+              {copiedCmd === 'bash' ? '已复制 Bash/Zsh' : '复制 Bash/Zsh 代理命令'}
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <label className="space-y-1">
+            <span className="text-slate-400">Mixed 混合端口</span>
+            <input type="number" value={settings.mixedPort} onChange={(e) => onSave({ ...settings, mixedPort: Number(e.target.value) || 7890 })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2" />
+          </label>
+          <label className="space-y-1">
+            <span className="text-slate-400">独立 SOCKS5 端口</span>
+            <input type="number" value={settings.socksPort || 7891} onChange={(e) => onSave({ ...settings, socksPort: Number(e.target.value) || 7891 })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2" />
+          </label>
+          <label className="space-y-1">
+            <span className="text-slate-400">独立 HTTP 端口</span>
+            <input type="number" value={settings.httpPort || 7892} onChange={(e) => onSave({ ...settings, httpPort: Number(e.target.value) || 7892 })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2" />
+          </label>
+          <label className="space-y-1">
+            <span className="text-slate-400">External API 端口</span>
+            <input type="number" value={settings.apiPort} onChange={(e) => onSave({ ...settings, apiPort: Number(e.target.value) || 9090 })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2" />
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <label className="flex items-center justify-between bg-slate-950/60 border border-slate-800 rounded-xl px-3.5 py-2.5 cursor-pointer">
+            <span>允许局域网设备连接（旁路由共享）</span>
+            <input type="checkbox" checked={settings.allowLan} onChange={(e) => onSave({ ...settings, allowLan: e.target.checked })} className="accent-cyan-400" />
+          </label>
+          <label className="flex items-center justify-between bg-slate-950/60 border border-slate-800 rounded-xl px-3.5 py-2.5 cursor-pointer">
+            <span>启用局域网访问认证</span>
+            <input
+              type="checkbox"
+              checked={settings.lanAuth?.enabled || false}
+              onChange={(e) => onSave({ ...settings, lanAuth: { ...settings.lanAuth, enabled: e.target.checked } })}
+              className="accent-cyan-400"
+            />
+          </label>
+          {settings.lanAuth?.enabled && (
+            <div className="flex gap-2">
+              <input placeholder="用户名" value={settings.lanAuth.username} onChange={(e) => onSave({ ...settings, lanAuth: { ...settings.lanAuth, username: e.target.value } })} className="w-1/2 bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5" />
+              <input placeholder="密码" type="password" value={settings.lanAuth.password} onChange={(e) => onSave({ ...settings, lanAuth: { ...settings.lanAuth, password: e.target.value } })} className="w-1/2 bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5" />
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* 2. TUN 虚拟网卡与路由高级 */}
+      <div className="glass-card p-5 space-y-3">
+        <h2 className="text-sm font-semibold text-cyan-300">2. TUN 虚拟网卡与路由高级</h2>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <label className="space-y-1">
+            <span className="text-slate-400">TUN 协议栈</span>
+            <select value={settings.tunStack} onChange={(e) => onSave({ ...settings, tunStack: e.target.value as AppSettings['tunStack'] })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2">
+              <option value="mixed">Mixed（推荐）</option>
+              <option value="system">System（最高吞吐）</option>
+              <option value="gvisor">gVisor（用户态隔离）</option>
+            </select>
+          </label>
+          <label className="space-y-1">
+            <span className="text-slate-400">TUN MTU</span>
+            <input type="number" value={settings.tunMtu} onChange={(e) => onSave({ ...settings, tunMtu: Number(e.target.value) || 9000 })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2" />
+          </label>
+          <label className="space-y-1">
+            <span className="text-slate-400">IPv6 策略</span>
+            <select value={settings.ipv6Mode || 'prefer_ipv4'} onChange={(e) => onSave({ ...settings, ipv6Mode: e.target.value as AppSettings['ipv6Mode'], ipv6: e.target.value !== 'disable' })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2">
+              <option value="disable">禁用 IPv6</option>
+              <option value="prefer_ipv4">IPv4 优先</option>
+              <option value="prefer_ipv6">IPv6 优先</option>
+              <option value="only_ipv6">仅 IPv6</option>
+            </select>
+          </label>
+          <label className="flex items-center justify-between bg-slate-950/60 border border-slate-800 rounded-xl px-3 py-2 mt-5 cursor-pointer">
+            <span>严格路由 (Strict Route)</span>
+            <input type="checkbox" checked={settings.strictRoute ?? true} onChange={(e) => onSave({ ...settings, strictRoute: e.target.checked })} className="accent-cyan-400" />
+          </label>
+        </div>
+      </div>
+
+      {/* 3. DNS 防污染、Fake-IP 与自定义 Hosts */}
+      <div className="glass-card p-5 space-y-4">
+        <h2 className="text-sm font-semibold text-cyan-300">3. DNS 防污染、Fake-IP 与静态 Hosts</h2>
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <label className="space-y-1">
+            <span className="text-slate-400">国内直连 DoH DNS</span>
+            <input value={settings.domesticDns} onChange={(e) => onSave({ ...settings, domesticDns: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 font-mono" />
+          </label>
+          <label className="space-y-1">
+            <span className="text-slate-400">海外防污染 DoH DNS</span>
+            <input value={settings.remoteDns} onChange={(e) => onSave({ ...settings, remoteDns: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 font-mono" />
+          </label>
+          <label className="space-y-1">
+            <span className="text-slate-400">Fake-IP 网段</span>
+            <input value={settings.fakeIpRange || '198.18.0.0/15'} onChange={(e) => onSave({ ...settings, fakeIpRange: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 font-mono" />
+          </label>
+          <label className="flex items-center justify-between bg-slate-950/60 border border-slate-800 rounded-xl px-3 py-2 mt-5 cursor-pointer">
+            <span>启用 Fake-IP 映射</span>
+            <input type="checkbox" checked={settings.fakeIp} onChange={(e) => onSave({ ...settings, fakeIp: e.target.checked })} className="accent-cyan-400" />
+          </label>
+        </div>
+
+        {/* 自定义 Hosts */}
+        <div className="space-y-2 pt-2 border-t border-slate-800">
+          <div className="text-slate-400">自定义 Hosts 映射（如家里 NAS / 内网服务）：</div>
+          <div className="flex gap-2">
+            <input value={hostDomain} onChange={(e) => setHostDomain(e.target.value)} placeholder="域名，如 nas.local" className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 font-mono" />
+            <input value={hostIp} onChange={(e) => setHostIp(e.target.value)} placeholder="IP 地址，如 192.168.1.100" className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 font-mono" />
+            <button onClick={addCustomHost} className="flex items-center gap-1 bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-xl">
+              <Plus className="w-3.5 h-3.5" /> 添加
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {Object.entries(settings.customHosts || {}).map(([dom, ip]) => (
+              <span key={dom} className="inline-flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 font-mono">
+                {dom} → {ip}
+                <button
+                  onClick={() => {
+                    const next = { ...(settings.customHosts || {}) };
+                    delete next[dom];
+                    onSave({ ...settings, customHosts: next });
+                  }}
+                  className="text-slate-500 hover:text-rose-400"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* 4. 协议增强与抗封锁（嗅探 / Mux / TLS Fragment / uTLS 指纹） */}
+      <div className="glass-card p-5 space-y-3">
+        <h2 className="text-sm font-semibold text-cyan-300">4. 协议增强与深度抗封锁（Mux / TLS Fragment / Sniffing）</h2>
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <label className="flex items-center justify-between bg-slate-950/60 border border-slate-800 rounded-xl px-3 py-2.5 cursor-pointer">
+            <span>启用流量域名嗅探 (Sniffing)</span>
+            <input type="checkbox" checked={settings.sniffing ?? true} onChange={(e) => onSave({ ...settings, sniffing: e.target.checked })} className="accent-cyan-400" />
+          </label>
+          <label className="flex items-center justify-between bg-slate-950/60 border border-slate-800 rounded-xl px-3 py-2.5 cursor-pointer">
+            <span>启用 Mux 多路复用</span>
+            <input type="checkbox" checked={settings.mux?.enabled || false} onChange={(e) => onSave({ ...settings, mux: { ...settings.mux, enabled: e.target.checked } })} className="accent-cyan-400" />
+          </label>
+          <label className="flex items-center justify-between bg-slate-950/60 border border-slate-800 rounded-xl px-3 py-2.5 cursor-pointer">
+            <span>启用 TLS 分片抗阻断 (Fragment)</span>
+            <input type="checkbox" checked={settings.tlsFragment?.enabled || false} onChange={(e) => onSave({ ...settings, tlsFragment: { ...settings.tlsFragment, enabled: e.target.checked } })} className="accent-cyan-400" />
+          </label>
+          <label className="space-y-1">
+            <span className="text-slate-400">默认 uTLS 指纹</span>
+            <select value={settings.defaultFingerprint || 'chrome'} onChange={(e) => onSave({ ...settings, defaultFingerprint: e.target.value as AppSettings['defaultFingerprint'] })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2">
+              <option value="chrome">chrome</option>
+              <option value="firefox">firefox</option>
+              <option value="safari">safari</option>
+              <option value="ios">ios</option>
+              <option value="edge">edge</option>
+              <option value="random">random</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      {/* 5. 测速、GeoIP/GeoSite 与 6. 隐私外观系统行为 */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="glass-card p-5 space-y-3">
+          <h2 className="text-sm font-semibold text-cyan-300">5. 测速与 GeoIP / GeoSite 规则库</h2>
+          <label className="block space-y-1">
+            <span className="text-slate-400">连通性真测速 URL</span>
+            <input value={settings.connectivityTestUrl || 'https://www.gstatic.com/generate_204'} onChange={(e) => onSave({ ...settings, connectivityTestUrl: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 font-mono" />
+          </label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="space-y-1">
+              <span className="text-slate-400">测速超时 (ms)</span>
+              <input type="number" value={settings.probeTimeoutMs || 4000} onChange={(e) => onSave({ ...settings, probeTimeoutMs: Number(e.target.value) || 4000 })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2" />
+            </label>
+            <label className="space-y-1">
+              <span className="text-slate-400">测速并发数</span>
+              <input type="number" value={settings.probeConcurrency || 8} onChange={(e) => onSave({ ...settings, probeConcurrency: Number(e.target.value) || 8 })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2" />
+            </label>
+          </div>
+          <label className="flex items-center justify-between bg-slate-950/60 border border-slate-800 rounded-xl px-3 py-2 cursor-pointer">
+            <span>自动更新 GeoIP / GeoSite 规则数据库</span>
+            <input type="checkbox" checked={settings.geoRules?.autoUpdate ?? true} onChange={(e) => onSave({ ...settings, geoRules: { ...settings.geoRules, autoUpdate: e.target.checked } })} className="accent-cyan-400" />
+          </label>
+        </div>
+
+        <div className="glass-card p-5 space-y-2.5">
+          <h2 className="text-sm font-semibold text-cyan-300">6. 隐私脱敏、外观主题与系统集成</h2>
+          <label className="flex items-center justify-between bg-slate-950/60 border border-slate-800 rounded-xl px-3 py-2 cursor-pointer">
+            <span>节点列表隐藏/脱敏服务器 IP（防截屏泄露）</span>
+            <input type="checkbox" checked={settings.maskServerIp || false} onChange={(e) => onSave({ ...settings, maskServerIp: e.target.checked })} className="accent-cyan-400" />
+          </label>
+          <label className="flex items-center justify-between bg-slate-950/60 border border-slate-800 rounded-xl px-3 py-2 cursor-pointer">
+            <span>外观主题（深色科技 / 浅色极简）</span>
+            <select value={settings.theme} onChange={(e) => onSave({ ...settings, theme: e.target.value as 'dark' | 'light' })} className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1">
+              <option value="dark">深色模式</option>
+              <option value="light">浅色模式</option>
+            </select>
+          </label>
+          <label className="flex items-center justify-between bg-slate-950/60 border border-slate-800 rounded-xl px-3 py-2 cursor-pointer">
+            <span>开机自动启动</span>
+            <input type="checkbox" checked={settings.autoStart} onChange={(e) => onSave({ ...settings, autoStart: e.target.checked })} className="accent-cyan-400" />
+          </label>
+          <label className="flex items-center justify-between bg-slate-950/60 border border-slate-800 rounded-xl px-3 py-2 cursor-pointer">
+            <span>关闭窗口时最小化到系统托盘</span>
+            <input type="checkbox" checked={settings.minimizeToTrayOnClose ?? true} onChange={(e) => onSave({ ...settings, minimizeToTrayOnClose: e.target.checked })} className="accent-cyan-400" />
+          </label>
+        </div>
+      </div>
+
+      {/* 7. 应用内 GitHub 自动更新（不跳转浏览器） */}
+      <div className="glass-card p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-cyan-300">7. 应用内自动更新（GitHub Releases，不跳转浏览器）</h2>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              当前版本：v{updateInfo?.currentVersion || APP_VERSION}
+              {updateInfo?.latestVersion ? ` · 远端最新：v${updateInfo.latestVersion}` : ''}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              disabled={checkingUpdate}
+              onClick={onCheckUpdate}
+              className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 px-3.5 py-2 rounded-xl"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${checkingUpdate ? 'animate-spin' : ''}`} />
+              {checkingUpdate ? '检查中...' : '立即检查更新'}
+            </button>
+            {updateInfo?.hasUpdate && updateInfo.downloadUrl && (
+              <button
+                disabled={installingUpdate}
+                onClick={() => onInstallUpdate(updateInfo)}
+                className="flex items-center gap-1.5 bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-slate-950 font-semibold px-4 py-2 rounded-xl"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {installingUpdate ? '应用内下载中...' : `应用内下载安装 v${updateInfo.latestVersion}`}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <label className="space-y-1">
+            <span className="text-slate-400">GitHub 仓库（owner/repo）</span>
+            <input
+              value={settings.updater?.githubRepo || 'zhangzhimiao1994/omnivpn'}
+              onChange={(e) =>
+                onSave({ ...settings, updater: { ...settings.updater, githubRepo: e.target.value } })
+              }
+              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 font-mono"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-slate-400">下载加速镜像前缀（可选）</span>
+            <input
+              value={settings.updater?.mirrorPrefix || ''}
+              onChange={(e) =>
+                onSave({ ...settings, updater: { ...settings.updater, mirrorPrefix: e.target.value } })
+              }
+              placeholder="例如：https://ghfast.top/"
+              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 font-mono"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-slate-400">GitHub Token（公开仓库留空，私有库必填）</span>
+            <input
+              type="password"
+              value={settings.updater?.githubToken || ''}
+              onChange={(e) =>
+                onSave({ ...settings, updater: { ...settings.updater, githubToken: e.target.value } })
+              }
+              placeholder="ghp_..."
+              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 font-mono"
+            />
+          </label>
+        </div>
+
+        <label className="flex items-center justify-between bg-slate-950/60 border border-slate-800 rounded-xl px-3.5 py-2.5 cursor-pointer">
+          <span>启动应用时在后台静默检查更新</span>
+          <input
+            type="checkbox"
+            checked={settings.updater?.enabled ?? true}
+            onChange={(e) =>
+              onSave({ ...settings, updater: { ...settings.updater, enabled: e.target.checked } })
+            }
+            className="accent-cyan-400"
+          />
+        </label>
+
+        {updateProgress && (
+          <div className="space-y-1.5 bg-slate-950/80 border border-cyan-500/30 rounded-xl p-3">
+            <div className="flex items-center justify-between text-[11px] text-cyan-300">
+              <span>应用内下载进度：{updateProgress.percent}%</span>
+              <span>
+                {formatBytes(updateProgress.downloadedBytes)}
+                {updateProgress.totalBytes > 0 ? ` / ${formatBytes(updateProgress.totalBytes)}` : ''}
+              </span>
+            </div>
+            <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all"
+                style={{ width: `${updateProgress.percent}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {updateInfo?.error && (
+          <div className="text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2">
+            {updateInfo.error}
+          </div>
+        )}
+
+        {updateInfo && !updateInfo.error && (
+          <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-1.5">
+            <div className="font-semibold text-slate-200">
+              {updateInfo.hasUpdate
+                ? `发现新版本 v${updateInfo.latestVersion}（安装包：${updateInfo.assetName || '未匹配'}）`
+                : `当前已是最新版本 (v${updateInfo.currentVersion})`}
+            </div>
+            {updateInfo.releaseNotes && (
+              <pre className="text-[11px] text-slate-400 whitespace-pre-wrap max-h-40 overflow-y-auto font-sans">
+                {updateInfo.releaseNotes}
+              </pre>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

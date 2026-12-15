@@ -1,0 +1,25 @@
+# 更新日志
+
+版本号遵循 [Semantic Versioning](https://semver.org/)。
+
+## [v1.0.0] - 2026-12-15
+
+首个完整开源正式版本，整合多协议代理内核、添加即自动实测与 8 平台真实解锁探测、自托管服务端、多端加密云同步和全平台客户端。
+
+### 内核、转发与稳定性
+- **开箱内置内核**：Windows / macOS (arm64 & x64) / Linux 安装包直接内置 `sing-box 1.14.9`；Android APK 内置三架构 `libsingbox.so` 与 `hev-socks5-tunnel`，免 Root 全流量真转发并排除自身防回环。
+- **全协议与多内核调度**：覆盖 VLESS (Vision/Reality)、VMess、Trojan、Shadowsocks/SS-2022、ShadowsocksR、Hysteria/Hysteria2、TUIC、AnyTLS、ShadowTLS、WireGuard、AmneziaWG、OpenVPN、SSH、NaiveProxy、Juicity、Mieru、SOCKS5、HTTP 与 Tailscale 端点；自动调度 `sing-box` / `Mihomo` / `Xray` / `AmneziaWG` / `OpenVPN`。
+- **DNS 与分流优化**：非 TUN 模式不误用 Fake-IP、QUIC 协议不注入 uTLS、国内外域名自动分流 DNS；桌面端默认开启系统代理接管，支持开机自启、托盘与断流自动切换。
+- **冷启动秒开**：Android 原生网络与测速全部异步非阻塞化，首帧同步渲染跳过初始化等待，桌面端缓存内核扫描结果。
+
+### 添加即自动实测、8 平台真实解锁与日志通知
+- **无感临时测速内核**：新增或导入节点后无需先手动连接 VPN 或逐个点击，后台自动通过端口隔离的临时内核完成真实外网延迟与 8 平台解锁探测，且不干扰已连接的活动 VPN，节点卡片实时展示检测进度与结果。
+- **8 大 AI 与流媒体实测状态行**：节点卡片直接展示 **Claude、ChatGPT、Gemini、Grok、YouTube、X、Netflix、TikTok** 实测绿/黄/红点与识别地区码（支持区分 Netflix 全解锁 / 仅自制剧、YouTube 送中 CN、ChatGPT 仅网页/全解锁等），并移除了旧版按节点名猜测标签的误判。
+- **外网多点真测速 & 代理出口带宽测速**：总览页支持一键并发实测 Google / Google Static / YouTube / Cloudflare / GitHub / OpenAI 真实延迟与出口 IP；桌面端与 Android 端带宽测速（Mbps）均经代理端口实测。
+- **实时日志排查台 & 通知中心**：全端实时采集干净的内核日志与活跃连接，支持复制/过滤/查看完整编译配置 JSON；内置带未读角标的跨端通知中心。
+
+### 移动端原生体验、订阅、自托管与多端同步
+- **Android 原生体验**：适配 Android 15 全面屏安全区与移动端 5 栏底部导航；支持通知栏每秒刷新网速与快捷断开、可拖动实时网速悬浮窗、防杀后台保活引导、控制中心快捷磁贴、摄像头扫码及手机已安装应用可视化分流勾选。
+- **全格式与深链导入**：支持 Clash YAML（含 `proxy-providers` 递归拉取）、sing-box / Xray JSON、Surge/圈X INI、WireGuard/AmneziaWG `.conf`、OpenVPN `.ovpn`、主流客户端深链、二维码分享、JS 配置覆写脚本与订阅定时自动刷新。
+- **多端端到端加密同步**：采用 PBKDF2 + AES-256-GCM 本地加解密，支持 GitHub Gist（首次留空自动创建私有 Gist）、WebDAV（坚果云 / Nextcloud / 群晖，Android 原生无 CORS 请求）与自建 OmniSync 中枢，并支持生成 `omnivpn-sync://` 配对二维码扫码一键同步。
+- **自托管 VPN 服务器、本地 MITM、Tailscale 与应用内更新**：支持本机/远程 VPS 一键部署多协议服务端并分发多用户二维码；内置纯 Node.js HTTPS MITM 去广告与重写代理；内置 Tailscale CLI 管理面板及 `sing-box` 原生 Tailscale 端点；支持应用内 GitHub 自动更新（不跳转浏览器）。

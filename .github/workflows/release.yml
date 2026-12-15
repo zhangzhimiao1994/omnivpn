@@ -1,0 +1,229 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+env:
+  SING_BOX_VER: "1.14.9"
+  HEV_TUNNEL_VER: "2.21.0"
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install
+      - run: npm run build:core
+      - run: npm run test
+      - run: npm run build:ui
+      - run: npm run sync:platforms
+      - run: node scripts/gen-icon.mjs
+      - name: Bundle sing-box Windows core
+        shell: pwsh
+        run: |
+          $ver = $env:SING_BOX_VER
+          $dest = "apps/desktop/resources/cores"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/SagerNet/sing-box/releases/download/v${ver}/sing-box-${ver}-windows-amd64.zip" -OutFile "sb-win.zip"
+          Expand-Archive -Path "sb-win.zip" -DestinationPath "sb-win" -Force
+          $exe = Get-ChildItem "sb-win" -Recurse -Filter "sing-box.exe" | Select-Object -First 1
+          Copy-Item $exe.FullName "$dest/sing-box.exe" -Force
+          & "$dest/sing-box.exe" version
+      - run: npm run pack:win --workspace=@omnivpn/desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installers
+          path: |
+            apps/desktop/release/*.exe
+
+  build-macos:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install
+      - run: npm run build:core
+      - run: npm run build:ui
+      - run: npm run sync:platforms
+      - run: node scripts/gen-icon.mjs
+      - name: Pack macOS arm64 with embedded sing-box
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: |
+          mkdir -p apps/desktop/resources/cores
+          curl -fSL "https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VER}/sing-box-${SING_BOX_VER}-darwin-arm64.tar.gz" -o sb-arm64.tar.gz
+          tar -xzf sb-arm64.tar.gz
+          cp "sing-box-${SING_BOX_VER}-darwin-arm64/sing-box" apps/desktop/resources/cores/sing-box
+          chmod +x apps/desktop/resources/cores/sing-box
+          npm run pack:mac:arm64 --workspace=@omnivpn/desktop
+      - name: Pack macOS x64 with embedded sing-box
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: |
+          mkdir -p apps/desktop/resources/cores
+          curl -fSL "https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VER}/sing-box-${SING_BOX_VER}-darwin-amd64.tar.gz" -o sb-amd64.tar.gz
+          tar -xzf sb-amd64.tar.gz
+          cp "sing-box-${SING_BOX_VER}-darwin-amd64/sing-box" apps/desktop/resources/cores/sing-box
+          chmod +x apps/desktop/resources/cores/sing-box
+          npm run pack:mac:x64 --workspace=@omnivpn/desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-installers
+          path: |
+            apps/desktop/release/*.dmg
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install
+      - run: npm run build:core
+      - run: npm run test
+      - run: npm run build:ui
+      - run: npm run sync:platforms
+      - run: node scripts/gen-icon.mjs
+      - name: Bundle sing-box Linux core
+        run: |
+          mkdir -p apps/desktop/resources/cores
+          curl -fSL "https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VER}/sing-box-${SING_BOX_VER}-linux-amd64.tar.gz" -o sb-linux.tar.gz
+          tar -xzf sb-linux.tar.gz
+          cp "sing-box-${SING_BOX_VER}-linux-amd64/sing-box" apps/desktop/resources/cores/sing-box
+          chmod +x apps/desktop/resources/cores/sing-box
+          ./apps/desktop/resources/cores/sing-box version
+      - run: npm run pack:linux --workspace=@omnivpn/desktop
+      - run: npm run build:linux
+      - run: npm run build:sync
+      - name: Pack server archives
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          mkdir -p server-dist
+          tar -czf "server-dist/omnivpn-linux-daemon-${TAG}.tar.gz" -C apps/linux-daemon dist public deploy package.json
+          tar -czf "server-dist/omnivpn-sync-server-${TAG}.tar.gz" -C sync-server dist Dockerfile package.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-installers
+          path: |
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/*.deb
+            server-dist/*.tar.gz
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - run: npm install
+      - run: npm run build:core
+      - run: npm run build:ui
+      - run: npm run sync:platforms
+      - run: node scripts/gen-icon.mjs
+      - name: Bundle Android sing-box and hev-socks5-tunnel
+        run: |
+          mkdir -p apps/android/app/libs
+          curl -fSL "https://github.com/heiher/hev-socks5-tunnel/releases/download/${HEV_TUNNEL_VER}/hev-socks5-tunnel.aar" -o apps/android/app/libs/hev-socks5-tunnel.aar
+
+          for pair in "arm64:arm64-v8a" "arm:armeabi-v7a" "amd64:x86_64"; do
+            ARCH="${pair%%:*}"
+            ABI="${pair##*:}"
+            mkdir -p "apps/android/app/src/main/jniLibs/${ABI}"
+            curl -fSL "https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VER}/sing-box-${SING_BOX_VER}-android-${ARCH}.tar.gz" -o "sb-${ARCH}.tar.gz"
+            tar -xzf "sb-${ARCH}.tar.gz"
+            cp "sing-box-${SING_BOX_VER}-android-${ARCH}/sing-box" "apps/android/app/src/main/jniLibs/${ABI}/libsingbox.so"
+            chmod +x "apps/android/app/src/main/jniLibs/${ABI}/libsingbox.so"
+          done
+          ls -lh apps/android/app/libs/ apps/android/app/src/main/jniLibs/*/libsingbox.so
+      - name: Build Android APK
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          gradle -p apps/android assembleRelease --no-daemon
+          mkdir -p android-dist
+          cp apps/android/app/build/outputs/apk/release/app-release.apk "android-dist/OmniVPN-${VER}-android.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: |
+            android-dist/*.apk
+
+  publish-release:
+    needs: [build-windows, build-macos, build-linux, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: all-assets
+          merge-multiple: true
+      - name: Generate checksums and publish Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          mkdir -p flat-assets
+          find all-assets -type f -exec mv -f {} flat-assets/ \;
+          (cd flat-assets && sha256sum * > SHA256SUMS.txt)
+          ls -lh flat-assets
+
+          cat > release-notes.md <<EOF
+          ## 下载与安装 (${TAG})
+
+          安装包已内置 \`sing-box ${SING_BOX_VER}\` 核心（Android 同时内置 \`hev-socks5-tunnel\` 隧道库），安装后直接导入订阅即可使用。
+
+          | 平台 | 文件 | 说明 |
+          | :--- | :--- | :--- |
+          | Windows (x64) | \`OmniVPN-Setup-${VER}-win-x64.exe\` | 标准安装版（内置 sing-box） |
+          | Windows (x64) | \`OmniVPN-Portable-${VER}-win-x64.exe\` | 免安装便携版（内置 sing-box） |
+          | macOS (Apple Silicon) | \`OmniVPN-${VER}-mac-arm64.dmg\` | M 系列芯片（内置 arm64 sing-box） |
+          | macOS (Intel) | \`OmniVPN-${VER}-mac-x64.dmg\` | Intel 芯片（内置 amd64 sing-box） |
+          | Linux (x64) | \`OmniVPN-${VER}-linux-x86_64.AppImage\` / \`OmniVPN-${VER}-linux-amd64.deb\` | 桌面安装包（内置 sing-box） |
+          | Android | \`OmniVPN-${VER}-android.apk\` | 安卓安装包（内置 sing-box + TUN 转发 + 扫码） |
+          | Linux / NAS 服务端 | \`omnivpn-linux-daemon-${TAG}.tar.gz\` | 无头守护进程与 Web 控制台 |
+          | 加密同步服务端 | \`omnivpn-sync-server-${TAG}.tar.gz\` | 自建同步中枢 |
+
+          > iOS (\`.ipa\`) 与 HarmonyOS NEXT (\`.hap\`) 受开发者证书签名限制，需在本地打开 \`apps/ios\`（运行 \`scripts/fetch-libbox.sh\`）或 \`apps/harmonyos\`（运行 \`scripts/fetch-harmony-core.sh\`）签名编译。
+
+          完整变更说明见 [CHANGELOG.md](https://github.com/zhangzhimiao1994/omnivpn/blob/main/CHANGELOG.md)，校验请核对 \`SHA256SUMS.txt\`。
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TAG" --notes-file release-notes.md
+            gh release upload "$TAG" flat-assets/* --clobber
+          else
+            gh release create "$TAG" flat-assets/* --title "$TAG" --notes-file release-notes.md
+          fi

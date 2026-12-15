@@ -1,0 +1,230 @@
+package com.omnivpn.app
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.view.ViewGroup
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import com.omnivpn.app.bridge.OmniJsBridge
+import org.json.JSONObject
+
+class MainActivity : AppCompatActivity() {
+    private lateinit var webView: WebView
+    private var pendingVpnStart: (() -> Unit)? = null
+    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+    @Volatile
+    private var pendingImportText: String? = null
+
+    private val vpnPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            pendingVpnStart?.invoke()
+        }
+        pendingVpnStart = null
+    }
+
+    private val filePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        val cb = fileChooserCallback
+        fileChooserCallback = null
+        if (cb != null) {
+            cb.onReceiveValue(if (uri != null) arrayOf(uri) else null)
+        }
+    }
+
+    private val qrScanLauncher = registerForActivityResult(ScanContract()) { result ->
+        val content = result?.contents?.trim()
+        if (!content.isNullOrEmpty()) {
+            dispatchImportToWeb(content)
+        }
+    }
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { /* 授权后下次连接或刷新通知栏即可显示常驻管理卡片 */ }
+
+    private fun ensureNotificationPermission(openSettingsIfDenied: Boolean = false): Boolean {
+        val enabled = NotificationManagerCompat.from(this).areNotificationsEnabled()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                if (openSettingsIfDenied && !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+                    openAppNotificationSettings()
+                } else {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                return false
+            }
+        }
+        if (!enabled && openSettingsIfDenied) {
+            openAppNotificationSettings()
+            return false
+        }
+        return enabled
+    }
+
+    private fun openAppNotificationSettings() {
+        runCatching {
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = 0xFF020617.toInt()
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = 0xFF020617.toInt()
+
+        handleIncomingIntent(intent, dispatchNow = false)
+        // Android 13/14/15 运行时申请通知权限，确保系统下拉通知栏常驻网速与管理卡片正常显示
+        ensureNotificationPermission(openSettingsIfDenied = false)
+
+        val container = FrameLayout(this).apply {
+            setBackgroundColor(0xFF020617.toInt())
+        }
+        // 严格适配 Android 15 (targetSdk 35) Edge-to-Edge：按系统状态栏与底部导航条高度设置安全区内边距
+        ViewCompat.setOnApplyWindowInsetsListener(container) { view, windowInsets ->
+            val bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+
+        webView = WebView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundColor(0xFF020617.toInt())
+        }
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = true
+            allowFileAccessFromFileURLs = true
+            allowUniversalAccessFromFileURLs = true
+            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+        }
+        webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+            }
+        }
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?,
+            ): Boolean {
+                fileChooserCallback?.onReceiveValue(null)
+                fileChooserCallback = filePathCallback
+                filePickerLauncher.launch(arrayOf("*/*"))
+                return true
+            }
+        }
+        webView.addJavascriptInterface(
+            OmniJsBridge(
+                this,
+                onRequestVpnPermission = { intent: Intent, onGranted: () -> Unit ->
+                    pendingVpnStart = onGranted
+                    vpnPermissionLauncher.launch(intent)
+                },
+                pendingImportProvider = {
+                    val txt = pendingImportText
+                    pendingImportText = null
+                    txt
+                },
+                onDispatchWebEvent = { eventName: String, detailJson: String ->
+                    webView.post {
+                        webView.evaluateJavascript(
+                            "window.dispatchEvent(new CustomEvent('$eventName', { detail: $detailJson }));",
+                            null,
+                        )
+                    }
+                },
+                onLaunchQrScan = {
+                    val opts = ScanOptions().apply {
+                        setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                        setPrompt("对准节点或订阅二维码")
+                        setBeepEnabled(false)
+                        setOrientationLocked(false)
+                    }
+                    qrScanLauncher.launch(opts)
+                },
+                onRequestNotificationPermission = {
+                    ensureNotificationPermission(openSettingsIfDenied = true)
+                },
+            ),
+            "omniAndroidBridge",
+        )
+        container.addView(webView)
+        webView.loadUrl("file:///android_asset/web/index.html")
+        setContentView(container)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (webView.canGoBack()) webView.goBack()
+                else moveTaskToBack(true)
+            }
+        })
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIncomingIntent(intent, dispatchNow = true)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?, dispatchNow: Boolean) {
+        if (intent == null) return
+        val incoming = when (intent.action) {
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
+            Intent.ACTION_VIEW -> intent.dataString
+            else -> null
+        }?.trim()
+        if (incoming.isNullOrBlank()) return
+        if (dispatchNow && ::webView.isInitialized) {
+            dispatchImportToWeb(incoming)
+        } else {
+            pendingImportText = incoming
+        }
+    }
+
+    private fun dispatchImportToWeb(text: String) {
+        val escaped = JSONObject.quote(text)
+        webView.post {
+            webView.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('omni-incoming-import', { detail: $escaped }));",
+                null,
+            )
+        }
+    }
+}

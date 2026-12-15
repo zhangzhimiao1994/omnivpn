@@ -1,0 +1,35 @@
+name: OmniVPN CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 安装工作区依赖
+        run: npm install
+
+      - name: 构建核心引擎并运行单元测试
+        run: |
+          npm run build:core
+          npm run test
+
+      - name: 构建六端共享 UI、Linux 守护进程与同步中枢
+        run: |
+          npm run build:ui
+          npm run build:linux
+          npm run build:sync
+          npm run sync:platforms

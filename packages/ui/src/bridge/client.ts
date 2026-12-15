@@ -1,0 +1,1295 @@
+/**
+ * 六端自适应 Bridge 客户端
+ * 支持：Electron IPC / Android JSInterface / iOS WKScriptMessageHandler /
+ * HarmonyOS ArkWeb Proxy / Linux Daemon HTTP+WS / 浏览器本地 @omnivpn/core 回退
+ */
+import {
+  APP_VERSION,
+  BUILTIN_SCENARIOS,
+  DEFAULT_SUBSTORE_PIPELINE,
+  EXTERNAL_TEST_TARGETS,
+  askAiAssistant,
+  autoImportContent,
+  compileHostedServerConfig,
+  compileRuntimeBundle,
+  createDefaultSettings,
+  exportNodesToFormat,
+  extractSubscriptionUrl,
+  generateClientUrisForUser,
+  generateId,
+  generateVpsDeployScript,
+  mergeSyncPayloads,
+  parseGitHubReleaseToUpdateInfo,
+  parseSubscriptionUserInfo,
+  pullEncryptedVault,
+  pushEncryptedVault,
+  rankNodes,
+  runSmartDiagnostics,
+  runSubStorePipeline,
+  runUnlockProbeSuite,
+} from '@omnivpn/core';
+import type {
+  ActiveConnection,
+  AppStateSnapshot,
+  AppUpdateInfo,
+  CoreBinaryInfo,
+  HostedServerProfile,
+  PlatformBridge,
+  SyncHttpClient,
+  SyncPayload,
+  UnifiedNode,
+  UpdateDownloadProgress,
+} from '@omnivpn/core';
+
+declare global {
+  interface Window {
+    omniBridge?: PlatformBridge;
+    omniAndroidBridge?: { invoke(method: string, payloadJson: string): string };
+    omniHarmonyBridge?: { invoke(method: string, payloadJson: string): string };
+    webkit?: {
+      messageHandlers?: {
+        omniIosBridge?: { postMessage(msg: unknown): void };
+      };
+    };
+  }
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let idx = 0;
+  let val = bytes;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx++;
+  }
+  return `${val.toFixed(val >= 100 ? 0 : 1)} ${units[idx]}`;
+}
+
+/** 隐藏/脱敏服务器 IP（如 144.229.29.123 -> 144.229.29.***） */
+export function maskHost(host: string, enabled: boolean): string {
+  if (!enabled) return host;
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+    const p = host.split('.');
+    return `${p[0]}.${p[1]}.${p[2]}.***`;
+  }
+  const parts = host.split('.');
+  if (parts.length >= 2) {
+    return `${parts[0].slice(0, 3)}***.${parts.slice(1).join('.')}`;
+  }
+  return '***';
+}
+
+// Android 原生非阻塞异步调用分发器（彻底避免同步 @JavascriptInterface 卡死 WebView JS 线程）
+const androidPendingReqs = new Map<string, { resolve: (v: unknown) => void; timer: ReturnType<typeof setTimeout> }>();
+let androidListenerInstalled = false;
+let androidReqSeq = 0;
+
+function ensureAndroidRespListener(): void {
+  if (androidListenerInstalled || typeof window === 'undefined') return;
+  androidListenerInstalled = true;
+  window.addEventListener('omni-native-resp', (evt: Event) => {
+    const detail = (evt as CustomEvent<{ reqId?: string; data?: unknown }>).detail;
+    if (!detail?.reqId) return;
+    const entry = androidPendingReqs.get(detail.reqId);
+    if (entry) {
+      clearTimeout(entry.timer);
+      androidPendingReqs.delete(detail.reqId);
+      entry.resolve(detail.data ?? {});
+    }
+  });
+}
+
+function androidAsyncInvoke<T>(method: string, payload: Record<string, unknown>, timeoutMs = 15000): Promise<T> {
+  ensureAndroidRespListener();
+  return new Promise<T>((resolve) => {
+    if (!window.omniAndroidBridge) {
+      resolve({ ok: false, error: 'Android bridge unavailable' } as T);
+      return;
+    }
+    const reqId = `r_${Date.now()}_${++androidReqSeq}`;
+    const timer = setTimeout(() => {
+      androidPendingReqs.delete(reqId);
+      resolve({ ok: false, status: 0, latencyMs: -1, error: '请求超时' } as T);
+    }, timeoutMs);
+    androidPendingReqs.set(reqId, { resolve: resolve as (v: unknown) => void, timer });
+    try {
+      window.omniAndroidBridge.invoke(method, JSON.stringify({ ...payload, reqId }));
+    } catch (e) {
+      clearTimeout(timer);
+      androidPendingReqs.delete(reqId);
+      resolve({ ok: false, error: e instanceof Error ? e.message : String(e) } as T);
+    }
+  });
+}
+
+// 串行锁：Android 测特定节点的解锁/带宽时临时切换 Clash API PROXY 出口，测完自动恢复
+let androidSelectorQueue: Promise<unknown> = Promise.resolve();
+function withAndroidClashNode<T>(
+  apiPort: number,
+  targetNodeId: string,
+  activeNodeId: string | undefined,
+  forceSwitch: boolean,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const task = androidSelectorQueue.then(async () => {
+    const shouldSwitch = forceSwitch || Boolean(activeNodeId && targetNodeId !== activeNodeId);
+    const putSelector = async (name: string) => {
+      await androidAsyncInvoke(
+        'httpRequestAsync',
+        {
+          url: `http://127.0.0.1:${apiPort}/proxies/PROXY`,
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name }),
+          connectTimeoutMs: 2500,
+          useLocalProxy: false,
+        },
+        3500,
+      );
+    };
+    if (shouldSwitch) {
+      await putSelector(targetNodeId);
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    try {
+      return await fn();
+    } finally {
+      if (!forceSwitch && shouldSwitch && activeNodeId) {
+        await putSelector(activeNodeId);
+      }
+    }
+  });
+  androidSelectorQueue = task.catch(() => {});
+  return task;
+}
+
+function createHttpDaemonBridge(baseUrl = ''): PlatformBridge {
+  const api = async <T,>(path: string, method = 'GET', body?: unknown): Promise<T> => {
+    const res = await fetch(`${baseUrl}${path}`, {
+      method,
+      headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      throw new Error(txt || `HTTP ${res.status}`);
+    }
+    return res.json() as Promise<T>;
+  };
+
+  return {
+    getPlatform: () => 'linux',
+    getState: () => api('/api/state'),
+    connect: (params) => api('/api/connect', 'POST', params || {}),
+    disconnect: () => api('/api/disconnect', 'POST'),
+    selectNode: (nodeId) => api('/api/select-node', 'POST', { nodeId }),
+    selectChain: (chainId) => api('/api/select-chain', 'POST', { chainId }),
+    setProxyMode: (mode) => api('/api/proxy-mode', 'POST', { mode }),
+    toggleSystemProxy: (enabled) => api('/api/system-proxy', 'POST', { enabled }),
+    toggleTunMode: (enabled) => api('/api/tun-mode', 'POST', { enabled }),
+    importContent: (rawText, subName, subUrl) => api('/api/import', 'POST', { rawText, subName, subUrl }),
+    importSubscriptionUrl: (url, name) => api('/api/import-url', 'POST', { url, name }),
+    refreshSubscription: (subId) => api(`/api/subscriptions/${encodeURIComponent(subId)}/refresh`, 'POST'),
+    upsertNode: (node) => api('/api/nodes', 'POST', node),
+    deleteNode: async (nodeId) => { await api(`/api/nodes/${encodeURIComponent(nodeId)}`, 'DELETE'); },
+    deleteSubscription: async (subId) => { await api(`/api/subscriptions/${encodeURIComponent(subId)}`, 'DELETE'); },
+    updateSubStorePipeline: (config) => api('/api/substore-pipeline', 'PUT', config),
+    exportNodes: async (format) => (await api<{ content: string }>(`/api/export?format=${format}`)).content,
+    testNodeLatency: async (nodeId) => (await api<{ latencyMs: number }>(`/api/probe/${encodeURIComponent(nodeId)}`, 'POST')).latencyMs,
+    testAllNodes: () => api('/api/probe-all', 'POST'),
+    testNodeSpeed: async (nodeId) => (await api<{ mbps: number }>(`/api/speed-test/${encodeURIComponent(nodeId)}`, 'POST')).mbps,
+    probeUnlock: async (nodeId) => (await api<{ unlocked: string[] }>(`/api/probe-unlock/${encodeURIComponent(nodeId)}`, 'POST')).unlocked,
+    cleanDeadNodes: async () => (await api<{ removed: number }>('/api/nodes/clean-dead', 'POST')).removed,
+    checkConnectivity: () => api('/api/check-connectivity', 'POST'),
+    runExternalBenchmark: (targets) => api('/api/benchmark', 'POST', { targets }),
+    saveProxyGroups: async (groups) => { await api('/api/proxy-groups', 'PUT', { groups }); },
+    saveRules: async (rules) => { await api('/api/rules', 'PUT', { rules }); },
+    saveScenarios: async (scenarios) => { await api('/api/scenarios', 'PUT', { scenarios }); },
+    saveRewrites: async (rewrites) => { await api('/api/rewrites', 'PUT', { rewrites }); },
+    saveChains: async (chains) => { await api('/api/chains', 'PUT', { chains }); },
+    saveOverrideScripts: async (scripts) => { await api('/api/override-scripts', 'PUT', { scripts }); },
+    saveSettings: (settings) => api('/api/settings', 'PUT', settings),
+    exportFullBackup: async () => (await api<{ json: string }>('/api/backup')).json,
+    importFullBackup: async (jsonText) => { await api('/api/backup', 'POST', { jsonText }); },
+    listCores: () => api('/api/cores'),
+    downloadCore: (core) => api('/api/cores/download', 'POST', { core }),
+    setCoreBinaryPath: (core, binaryPath) => api('/api/cores/path', 'PUT', { core, binaryPath }),
+    previewCompiledConfig: () => api('/api/compile', 'POST'),
+    getConnections: () => api('/api/connections'),
+    closeConnection: async (id) => { await api(`/api/connections/${encodeURIComponent(id)}`, 'DELETE'); },
+    getRecentLogs: () => api('/api/logs'),
+    clearLogs: async () => { await api('/api/logs/clear', 'POST'); },
+    askAi: (prompt) => api('/api/ai/chat', 'POST', { prompt }),
+    runDiagnostics: () => api('/api/ai/diagnostics', 'POST'),
+    previewVpsScript: async (config) => (await api<{ script: string }>('/api/vps/preview', 'POST', config)).script,
+    deployVps: (config) => api('/api/vps/deploy', 'POST', config),
+    saveHostedServer: (server) => api('/api/hosted-servers', 'POST', server),
+    deleteHostedServer: async (serverId) => { await api(`/api/hosted-servers/${encodeURIComponent(serverId)}`, 'DELETE'); },
+    startLocalHostedServer: (serverId) => api(`/api/hosted-servers/${encodeURIComponent(serverId)}/start`, 'POST'),
+    stopLocalHostedServer: (serverId) => api(`/api/hosted-servers/${encodeURIComponent(serverId)}/stop`, 'POST'),
+    deployHostedServerRemote: (serverId) => api(`/api/hosted-servers/${encodeURIComponent(serverId)}/deploy`, 'POST'),
+    generateHostedClientBundle: (serverId, userId) => api(`/api/hosted-servers/${encodeURIComponent(serverId)}/bundle/${encodeURIComponent(userId)}`),
+    syncPush: () => api('/api/sync/push', 'POST'),
+    syncPull: () => api('/api/sync/pull', 'POST'),
+    checkAppUpdate: () => api('/api/update/check', 'POST'),
+    downloadAndInstallUpdate: async () => ({ ok: false, message: 'Linux Daemon 请通过 Docker 或 tar.gz 更新' }),
+    getMitmStatus: () => api('/api/mitm/status'),
+    toggleMitm: (enabled) => api('/api/mitm/toggle', 'POST', { enabled }),
+    generateMitmCa: () => api('/api/mitm/ca', 'POST'),
+    exportMitmCaPem: async () => (await api<{ pem: string }>('/api/mitm/ca-pem')).pem,
+    getTailscaleStatus: () => api('/api/tailscale/status'),
+    tailscaleToggle: (up, authKey) => api('/api/tailscale/toggle', 'POST', { up, authKey }),
+    tailscaleSetExitNode: (exitNodeIp) => api('/api/tailscale/exit-node', 'POST', { exitNodeIp }),
+    tailscaleSetAcceptRoutes: (accept) => api('/api/tailscale/accept-routes', 'POST', { accept }),
+  };
+}
+
+function createLocalCoreBridge(): PlatformBridge {
+  const isAndroid = Boolean(window.omniAndroidBridge);
+  const isHarmony = Boolean(window.omniHarmonyBridge);
+  const isIos = Boolean(window.webkit?.messageHandlers?.omniIosBridge);
+  const platform = isAndroid ? 'android' : isHarmony ? 'harmonyos' : isIos ? 'ios' : 'web';
+  const STORAGE_KEY = 'omnivpn_local_state_v2';
+
+  const loadSaved = (): Partial<AppStateSnapshot> => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as Partial<AppStateSnapshot>) : {};
+    } catch {
+      return {};
+    }
+  };
+
+  const saved = loadSaved();
+  const defaultSettings = createDefaultSettings(platform);
+  const state: AppStateSnapshot = {
+    status: {
+      connected: false,
+      connecting: false,
+      proxyMode: saved.settings?.proxyMode || 'rule',
+      systemProxy: false,
+      tunMode: false,
+      uptimeSec: 0,
+      platform,
+      traffic: { upBytesPerSec: 0, downBytesPerSec: 0, totalUpBytes: 0, totalDownBytes: 0, activeConnections: 0, timestamp: Date.now() },
+    },
+    settings: { ...defaultSettings, ...(saved.settings || {}) },
+    subscriptions: saved.subscriptions || [],
+    nodes: saved.nodes || [],
+    proxyGroups: saved.proxyGroups || [],
+    chains: saved.chains || [],
+    hostedServers: saved.hostedServers || [],
+    rules: saved.rules || [],
+    rewrites: saved.rewrites || [],
+    scenarios: saved.scenarios || BUILTIN_SCENARIOS,
+    subStorePipeline: saved.subStorePipeline || DEFAULT_SUBSTORE_PIPELINE,
+    overrideScripts: saved.overrideScripts || [],
+    cores: [
+      { core: 'sing-box', displayName: 'sing-box 全能主核', installed: isAndroid || isIos || isHarmony, version: '1.11.4', supportedProtocols: ['shadowsocks', 'vmess', 'vless', 'trojan', 'hysteria', 'hysteria2', 'tuic', 'anytls', 'shadowtls', 'wireguard', 'ssh', 'socks5', 'http'] },
+      { core: 'mihomo', displayName: 'Mihomo (Clash Meta)', installed: false, supportedProtocols: ['shadowsocks', 'shadowsocksr', 'vmess', 'vless', 'trojan', 'hysteria2', 'tuic', 'anytls', 'wireguard', 'mieru', 'ssh', 'socks5', 'http'] },
+      { core: 'xray', displayName: 'Xray-core', installed: false, supportedProtocols: ['vless', 'vmess', 'trojan', 'shadowsocks', 'socks5'] },
+      { core: 'amneziawg', displayName: 'AmneziaWG / WireGuard', installed: false, supportedProtocols: ['wireguard', 'amneziawg'] },
+      { core: 'openvpn', displayName: 'OpenVPN', installed: false, supportedProtocols: ['openvpn'] },
+    ],
+    failoverEvents: [],
+  };
+
+  const logs: string[] = [`[${new Date().toLocaleTimeString()}] OmniVPN 核心引擎已就绪（平台：${platform}）`];
+
+  const persist = () => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        settings: state.settings,
+        subscriptions: state.subscriptions,
+        nodes: state.nodes,
+        proxyGroups: state.proxyGroups,
+        chains: state.chains,
+        hostedServers: state.hostedServers,
+        rules: state.rules,
+        rewrites: state.rewrites,
+        scenarios: state.scenarios,
+        subStorePipeline: state.subStorePipeline,
+        overrideScripts: state.overrideScripts,
+      }));
+    } catch { /* 忽略配额异常 */ }
+  };
+
+  const notifyNative = (method: string, payload: unknown) => {
+    const json = JSON.stringify(payload);
+    try {
+      if (window.omniAndroidBridge) window.omniAndroidBridge.invoke(method, json);
+      else if (window.omniHarmonyBridge) window.omniHarmonyBridge.invoke(method, json);
+      else if (window.webkit?.messageHandlers?.omniIosBridge) {
+        window.webkit.messageHandlers.omniIosBridge.postMessage({ method, payload });
+      }
+    } catch { /* 忽略原生调用异常 */ }
+  };
+
+  // 监听 Android 系统通知栏点击「断开连接」事件，实时同步前端连接状态
+  if (typeof window !== 'undefined' && window.omniAndroidBridge) {
+    window.addEventListener('omni-vpn-stopped', () => {
+      state.status.connected = false;
+      state.status.traffic.upBytesPerSec = 0;
+      state.status.traffic.downBytesPerSec = 0;
+      loadedMainNodeIds.clear();
+      logs.push(`[${new Date().toLocaleTimeString()}] [通知栏] 已通过系统通知栏常驻卡片断开代理`);
+    });
+  }
+
+  let loadedMainNodeIds = new Set<string>();
+  let androidProbeIdleTimer: ReturnType<typeof setTimeout> | null = null;
+  let androidProbeSig = '';
+  let androidProbeRunning = false;
+
+  const ensureAndroidProbeCore = async (
+    targetNodeId: string,
+  ): Promise<{ ready: boolean; mixedPort: number; apiPort: number; isMain: boolean }> => {
+    if (state.status.connected && loadedMainNodeIds.has(targetNodeId)) {
+      return {
+        ready: true,
+        mixedPort: state.settings.mixedPort || 7890,
+        apiPort: state.settings.apiPort || 9090,
+        isMain: true,
+      };
+    }
+    if (!window.omniAndroidBridge) {
+      return { ready: false, mixedPort: 17890, apiPort: 19090, isMain: false };
+    }
+    const refreshIdle = () => {
+      if (androidProbeIdleTimer) clearTimeout(androidProbeIdleTimer);
+      androidProbeIdleTimer = setTimeout(() => {
+        androidProbeRunning = false;
+        androidProbeSig = '';
+        try { window.omniAndroidBridge?.invoke('stopProbeCore', '{}'); } catch { /* ignore */ }
+      }, 20000);
+    };
+    const sig = state.nodes.map((n) => `${n.id}:${n.server}:${n.port}`).join('|');
+    if (androidProbeRunning && androidProbeSig === sig) {
+      refreshIdle();
+      return { ready: true, mixedPort: 17890, apiPort: 19090, isMain: false };
+    }
+    const bundle = compileRuntimeBundle({
+      nodes: state.nodes,
+      activeNodeId: targetNodeId,
+      proxyGroups: state.proxyGroups,
+      chains: state.chains,
+      rules: state.rules,
+      scenarios: state.scenarios,
+      settings: { ...state.settings, tunMode: false, fakeIp: false, mixedPort: 17890, apiPort: 19090 },
+      overrideScripts: [],
+    });
+    const r = await androidAsyncInvoke<{ ok?: boolean }>(
+      'startProbeCoreAsync',
+      { config: bundle.configContent, mixedPort: 17890, apiPort: 19090 },
+      5000,
+    );
+    androidProbeRunning = Boolean(r.ok);
+    androidProbeSig = r.ok ? sig : '';
+    if (r.ok) refreshIdle();
+    return { ready: Boolean(r.ok), mixedPort: 17890, apiPort: 19090, isMain: false };
+  };
+
+  const bridge: PlatformBridge = {
+    getPlatform: () => platform,
+    getState: async () => {
+      // Android 连接中时从原生 hev-socks5-tunnel 实时读取真实流量速率与核心存活状态
+      if (window.omniAndroidBridge && state.status.connected) {
+        try {
+          const st = JSON.parse(window.omniAndroidBridge.invoke('getTrafficStats', '{}')) as {
+            ok?: boolean;
+            running?: boolean;
+            upBytesPerSec?: number;
+            downBytesPerSec?: number;
+            totalUpBytes?: number;
+            totalDownBytes?: number;
+            lastError?: string;
+            timestamp?: number;
+          };
+          if (st.ok) {
+            if (st.lastError) state.status.lastError = st.lastError;
+            state.status.traffic = {
+              upBytesPerSec: st.upBytesPerSec || 0,
+              downBytesPerSec: st.downBytesPerSec || 0,
+              totalUpBytes: st.totalUpBytes || 0,
+              totalDownBytes: st.totalDownBytes || 0,
+              activeConnections: state.status.traffic.activeConnections,
+              timestamp: st.timestamp || Date.now(),
+            };
+          }
+        } catch { /* ignore */ }
+      }
+      return structuredClone(state);
+    },
+    connect: async (params) => {
+      const bundle = compileRuntimeBundle({
+        nodes: state.nodes,
+        activeNodeId: params?.nodeId || state.status.activeNodeId || state.nodes[0]?.id,
+        proxyGroups: state.proxyGroups,
+        chains: state.chains,
+        activeChainId: params?.chainId ?? state.status.activeChainId,
+        rules: state.rules,
+        scenarios: state.scenarios,
+        settings: state.settings,
+        overrideScripts: state.overrideScripts,
+      });
+      state.status.connected = true;
+      state.status.activeCore = bundle.primaryCore;
+      loadedMainNodeIds = new Set(state.nodes.map((n) => n.id));
+      androidProbeRunning = false;
+      androidProbeSig = '';
+      const chosenId = params?.nodeId || state.status.activeNodeId || state.nodes[0]?.id;
+      const chosenNode = state.nodes.find((n) => n.id === chosenId);
+      state.status.activeNodeId = chosenId;
+      state.status.activeChainId = params?.chainId ?? state.status.activeChainId;
+      logs.push(`[${new Date().toLocaleTimeString()}] 已编译 ${bundle.primaryCore} 配置并启动隧道`);
+      notifyNative('startVpn', {
+        core: bundle.primaryCore,
+        config: bundle.configContent,
+        mixedPort: state.settings.mixedPort || 7890,
+        nodeName: chosenNode?.name || bundle.primaryCore,
+        perAppMode: state.settings.perAppMode,
+        perAppList: state.settings.perAppList,
+      });
+      return structuredClone(state.status);
+    },
+    disconnect: async () => {
+      state.status.connected = false;
+      loadedMainNodeIds.clear();
+      state.status.traffic.upBytesPerSec = 0;
+      state.status.traffic.downBytesPerSec = 0;
+      logs.push(`[${new Date().toLocaleTimeString()}] 已断开代理连接`);
+      notifyNative('stopVpn', {});
+      return structuredClone(state.status);
+    },
+    selectNode: async (nodeId) => {
+      state.status.activeNodeId = nodeId;
+      state.status.activeChainId = undefined;
+      if (state.status.connected) return bridge.connect({ nodeId });
+      return structuredClone(state.status);
+    },
+    selectChain: async (chainId) => {
+      state.status.activeChainId = chainId || undefined;
+      if (state.status.connected) return bridge.connect({ chainId: chainId || undefined });
+      return structuredClone(state.status);
+    },
+    setProxyMode: async (mode) => {
+      state.settings.proxyMode = mode;
+      state.status.proxyMode = mode;
+      persist();
+      return structuredClone(state.status);
+    },
+    toggleSystemProxy: async (enabled) => {
+      state.settings.systemProxy = enabled;
+      state.status.systemProxy = enabled;
+      persist();
+      return structuredClone(state.status);
+    },
+    toggleTunMode: async (enabled) => {
+      state.settings.tunMode = enabled;
+      state.status.tunMode = enabled;
+      persist();
+      return structuredClone(state.status);
+    },
+    importContent: async (rawText, subName, subUrl) => {
+      // 如果粘贴/分享的是其他软件的订阅链接或深链（clash:// / sub:// / https://...），自动拉取远程订阅！
+      if (!subUrl) {
+        const extracted = extractSubscriptionUrl(rawText);
+        if (extracted) {
+          return bridge.importSubscriptionUrl(extracted.url, subName || extracted.name);
+        }
+      }
+
+      const res = autoImportContent(rawText);
+      const subId = generateId('sub');
+      const groupName = subName || 'Default';
+      const cleaned = runSubStorePipeline(
+        res.nodes.map((n) => ({ ...n, sourceSubId: subId, groupName: n.groupName || groupName })),
+        state.subStorePipeline,
+      );
+      if (cleaned.nodes.length > 0) {
+        state.subscriptions.push({
+          id: subId,
+          name: subName || `导入配置 (${res.detectedFormat})`,
+          url: subUrl,
+          format: res.detectedFormat,
+          enabled: true,
+          autoUpdateHours: 24,
+          lastUpdatedAt: Date.now(),
+          nodeCount: cleaned.nodes.length,
+        });
+        state.nodes = runSubStorePipeline([...state.nodes, ...cleaned.nodes], state.subStorePipeline).nodes;
+      }
+      if (res.rules.length > 0) state.rules.push(...res.rules);
+      if (res.rewrites.length > 0) state.rewrites.push(...res.rewrites);
+      persist();
+      return { ...res, nodes: cleaned.nodes };
+    },
+    importSubscriptionUrl: async (rawUrl, name) => {
+      const extracted = extractSubscriptionUrl(rawUrl);
+      const url = extracted?.url || rawUrl.trim();
+      const resolvedName = name || extracted?.name || (() => {
+        try { return new URL(url).hostname; } catch { return '远程订阅'; }
+      })();
+
+      // 按主流客户端 UA 依次尝试拉取（Android 走原生 HttpURLConnection 绕过 WebView CORS）
+      const uaList = ['clash-verge/v2.2.3', 'v2rayN/7.0', 'sing-box/1.11.0'];
+      let bodyText = '';
+      let userInfoHeader = '';
+      let lastErr = '';
+
+      for (const ua of uaList) {
+        if (window.omniAndroidBridge) {
+          const resp = await androidAsyncInvoke<{ ok: boolean; status?: number; body?: string; userInfo?: string; error?: string }>(
+            'httpFetchAsync',
+            { url, userAgent: ua, connectTimeoutMs: 8000 },
+            15000,
+          );
+          if (resp.ok && resp.body && !/^\s*<!doctype html|^\s*<html/i.test(resp.body)) {
+            bodyText = resp.body;
+            userInfoHeader = resp.userInfo || '';
+            break;
+          }
+          lastErr = resp.error || `HTTP ${resp.status || 0}`;
+        } else {
+          try {
+            const resp = await fetch(url, { headers: { 'User-Agent': ua } });
+            if (resp.ok) {
+              const txt = await resp.text();
+              if (txt.trim() && !/^\s*<!doctype html|^\s*<html/i.test(txt)) {
+                bodyText = txt;
+                userInfoHeader = resp.headers.get('subscription-userinfo') || '';
+                break;
+              }
+            } else {
+              lastErr = `HTTP ${resp.status}`;
+            }
+          } catch (e) {
+            lastErr = e instanceof Error ? e.message : String(e);
+          }
+        }
+      }
+
+      if (!bodyText) {
+        throw new Error(`拉取订阅失败（${lastErr || '返回内容为空或网页'}），请检查链接或网络`);
+      }
+
+      const res = autoImportContent(bodyText);
+      // 递归拉取 Clash proxy-providers 节点
+      let allImportedNodes = [...res.nodes];
+      if (res.proxyProviderUrls && res.proxyProviderUrls.length > 0) {
+        for (const p of res.proxyProviderUrls) {
+          try {
+            let pBody = '';
+            if (window.omniAndroidBridge) {
+              const pr = await androidAsyncInvoke<{ ok?: boolean; body?: string }>(
+                'httpFetchAsync',
+                { url: p.url, userAgent: 'clash-verge/v2.2.3', connectTimeoutMs: 8000 },
+                15000,
+              );
+              if (pr.ok && pr.body) pBody = pr.body;
+            } else {
+              const pr = await fetch(p.url);
+              if (pr.ok) pBody = await pr.text();
+            }
+            if (pBody) allImportedNodes = [...allImportedNodes, ...autoImportContent(pBody).nodes];
+          } catch { /* 忽略单个 provider 拉取失败 */ }
+        }
+      }
+      const userInfo = parseSubscriptionUserInfo(userInfoHeader);
+      const existingSub = state.subscriptions.find((s) => s.url === url);
+      const subId = existingSub?.id || generateId('sub');
+      const cleaned = runSubStorePipeline(
+        allImportedNodes.map((n) => ({ ...n, sourceSubId: subId, groupName: resolvedName })),
+        state.subStorePipeline,
+      );
+
+      if (cleaned.nodes.length === 0) {
+        throw new Error(`已拉取订阅内容，但未解析出有效节点（识别格式：${res.detectedFormat}）`);
+      }
+
+      const subRecord = {
+        id: subId,
+        name: resolvedName,
+        url,
+        format: res.detectedFormat,
+        enabled: true,
+        autoUpdateHours: 24,
+        lastUpdatedAt: Date.now(),
+        nodeCount: cleaned.nodes.length,
+        ...userInfo,
+      };
+      state.subscriptions = existingSub
+        ? state.subscriptions.map((s) => (s.id === subId ? subRecord : s))
+        : [...state.subscriptions, subRecord];
+      state.nodes = runSubStorePipeline(
+        [...state.nodes.filter((n) => n.sourceSubId !== subId), ...cleaned.nodes],
+        state.subStorePipeline,
+      ).nodes;
+      if (res.rules.length > 0) state.rules.push(...res.rules);
+      if (res.rewrites.length > 0) state.rewrites.push(...res.rewrites);
+      persist();
+      return { ...res, nodes: cleaned.nodes };
+    },
+    refreshSubscription: async (subId) => {
+      const sub = state.subscriptions.find((s) => s.id === subId);
+      if (!sub?.url) throw new Error('该订阅不是远程 URL 订阅，无法在线刷新');
+      return bridge.importSubscriptionUrl(sub.url, sub.name);
+    },
+    upsertNode: async (node) => {
+      const idx = state.nodes.findIndex((n) => n.id === node.id);
+      const savedNode: UnifiedNode = { ...node, groupName: node.groupName || 'Default' };
+      if (idx >= 0) state.nodes[idx] = savedNode;
+      else state.nodes.unshift(savedNode);
+      persist();
+      return structuredClone(savedNode);
+    },
+    deleteNode: async (nodeId) => {
+      state.nodes = state.nodes.filter((n) => n.id !== nodeId);
+      persist();
+    },
+    deleteSubscription: async (subId) => {
+      state.subscriptions = state.subscriptions.filter((s) => s.id !== subId);
+      state.nodes = state.nodes.filter((n) => n.sourceSubId !== subId);
+      persist();
+    },
+    updateSubStorePipeline: async (config) => {
+      state.subStorePipeline = config;
+      state.nodes = runSubStorePipeline(state.nodes, config).nodes;
+      persist();
+      return structuredClone(state.nodes);
+    },
+    exportNodes: async (format) => exportNodesToFormat(state.nodes, format),
+    testNodeLatency: async (nodeId) => {
+      const node = state.nodes.find((n) => n.id === nodeId);
+      if (!node) return -1;
+      const testUrl = state.settings.connectivityTestUrl || 'https://www.google.com/generate_204';
+      const timeoutMs = state.settings.probeTimeoutMs || 5000;
+      let ms = -1;
+      if (window.omniAndroidBridge) {
+        const ports = await ensureAndroidProbeCore(nodeId);
+        if (ports.ready) {
+          const delayUrl = `http://127.0.0.1:${ports.apiPort}/proxies/${encodeURIComponent(node.id)}/delay?timeout=${timeoutMs}&url=${encodeURIComponent(testUrl)}`;
+          const resp = await androidAsyncInvoke<{ ok?: boolean; body?: string; error?: string }>(
+            'httpFetchAsync',
+            { url: delayUrl, userAgent: 'OmniVPN', connectTimeoutMs: timeoutMs + 1000 },
+            timeoutMs + 3000,
+          );
+          try {
+            const parsed = resp.body ? (JSON.parse(resp.body) as { delay?: number; message?: string }) : {};
+            if (resp.ok && typeof parsed.delay === 'number' && parsed.delay > 0) {
+              ms = parsed.delay;
+              logs.push(`[${new Date().toLocaleTimeString()}] [真测速] ${node.name} -> ${testUrl} : ${ms} ms${ports.isMain ? '' : '（临时内核）'}`);
+            } else {
+              logs.push(`[${new Date().toLocaleTimeString()}] [真测速] ERROR ${node.name} 失败：${parsed.message || resp.error || '超时'}`);
+            }
+          } catch {
+            logs.push(`[${new Date().toLocaleTimeString()}] [真测速] ERROR ${node.name} 失败：${resp.error || 'Clash API 无响应'}`);
+          }
+        } else {
+          const res = await androidAsyncInvoke<{ latencyMs?: number }>(
+            'tcpPingAsync',
+            { host: node.server, port: node.port, timeoutMs },
+            timeoutMs + 2000,
+          );
+          ms = res.latencyMs ?? -1;
+        }
+      } else {
+        ms = -1;
+      }
+      node.metrics = { ...node.metrics, latencyMs: ms, lastTestedAt: Date.now() };
+      state.nodes = rankNodes(state.nodes);
+      persist();
+      return ms;
+    },
+    testAllNodes: async () => {
+      for (const n of state.nodes) {
+        await bridge.testNodeLatency(n.id);
+      }
+      return structuredClone(state.nodes);
+    },
+    checkConnectivity: async () => {
+      const testUrl = state.settings.connectivityTestUrl || 'https://www.google.com/generate_204';
+      if (window.omniAndroidBridge) {
+        const p = await androidAsyncInvoke<{ ok?: boolean; status?: number; latencyMs?: number; error?: string }>(
+          'httpProbeAsync',
+          { url: testUrl, timeoutMs: 6000 },
+          8000,
+        );
+        let exitIp: string | undefined;
+        if (p.ok) {
+          try {
+            const ipR = await androidAsyncInvoke<{ ok?: boolean; body?: string }>(
+              'httpFetchAsync',
+              { url: 'https://api.ipify.org?format=json', userAgent: 'OmniVPN', connectTimeoutMs: 4000, useLocalProxy: state.status.connected },
+              6000,
+            );
+            if (ipR.ok && ipR.body) exitIp = (JSON.parse(ipR.body) as { ip?: string }).ip;
+          } catch { /* ignore */ }
+        }
+        const message = p.ok
+          ? `访问正常 (HTTP ${p.status}，${p.latencyMs} ms)`
+          : `探测失败：${p.error || `HTTP ${p.status || 0}`}`;
+        logs.push(`[${new Date().toLocaleTimeString()}] [连通性检查] ${testUrl} -> ${message}`);
+        return { ok: Boolean(p.ok), latencyMs: p.latencyMs ?? -1, exitIp, message };
+      }
+      return {
+        ok: false,
+        latencyMs: -1,
+        message: '请在桌面端或 Android 客户端执行真实外网连通性探测',
+      };
+    },
+    runExternalBenchmark: async (targets) => {
+      const list = targets && targets.length > 0 ? targets : EXTERNAL_TEST_TARGETS;
+      let exitIp: string | undefined;
+      const items = await Promise.all(
+        list.map(async (t) => {
+          if (window.omniAndroidBridge) {
+            const p = await androidAsyncInvoke<{ ok?: boolean; status?: number; latencyMs?: number; error?: string }>(
+              'httpProbeAsync',
+              { url: t.url, timeoutMs: 6000 },
+              8000,
+            );
+            return {
+              id: t.id,
+              name: t.name,
+              url: t.url,
+              ok: Boolean(p.ok),
+              status: p.status || 0,
+              latencyMs: p.latencyMs ?? -1,
+              error: p.ok ? undefined : p.error || `HTTP ${p.status || 0}`,
+            };
+          }
+          return { id: t.id, name: t.name, url: t.url, ok: false, status: 0, latencyMs: -1, error: '浏览器预览模式受 CORS 限制' };
+        }),
+      );
+      if (window.omniAndroidBridge) {
+        try {
+          const ipR = await androidAsyncInvoke<{ ok?: boolean; body?: string }>(
+            'httpFetchAsync',
+            { url: 'https://api.ipify.org?format=json', userAgent: 'OmniVPN', connectTimeoutMs: 4000, useLocalProxy: state.status.connected },
+            6000,
+          );
+          if (ipR.ok && ipR.body) exitIp = (JSON.parse(ipR.body) as { ip?: string }).ip;
+        } catch { /* ignore */ }
+      }
+      return {
+        testedAt: Date.now(),
+        viaProxy: state.status.connected,
+        proxyPort: state.settings.mixedPort,
+        exitIp,
+        items,
+      };
+    },
+    saveProxyGroups: async (groups) => { state.proxyGroups = groups; persist(); },
+    saveRules: async (rules) => { state.rules = rules; persist(); },
+    saveScenarios: async (scenarios) => { state.scenarios = scenarios; persist(); },
+    saveRewrites: async (rewrites) => { state.rewrites = rewrites; persist(); },
+    saveChains: async (chains) => { state.chains = chains; persist(); },
+    saveOverrideScripts: async (scripts) => { state.overrideScripts = scripts; persist(); },
+    saveSettings: async (settings) => { state.settings = settings; persist(); return structuredClone(settings); },
+    testNodeSpeed: async (nodeId) => {
+      const node = state.nodes.find((n) => n.id === nodeId);
+      if (!node) return -1;
+      if (window.omniAndroidBridge) {
+        const ports = await ensureAndroidProbeCore(nodeId);
+        const res = ports.ready
+          ? await withAndroidClashNode(
+              ports.apiPort,
+              nodeId,
+              ports.isMain ? state.status.activeNodeId : undefined,
+              !ports.isMain,
+              () =>
+                androidAsyncInvoke<{ ok?: boolean; mbps?: number; viaProxy?: boolean; error?: string }>(
+                  'httpDownloadSpeedAsync',
+                  { url: 'https://speed.cloudflare.com/__down?bytes=1500000', useLocalProxy: true, proxyPort: ports.mixedPort, timeoutMs: 10000 },
+                  13000,
+                ),
+            )
+          : await androidAsyncInvoke<{ ok?: boolean; mbps?: number; viaProxy?: boolean; error?: string }>(
+              'httpDownloadSpeedAsync',
+              { url: 'https://speed.cloudflare.com/__down?bytes=1500000', useLocalProxy: false, timeoutMs: 10000 },
+              13000,
+            );
+        const mbps = res.ok && typeof res.mbps === 'number' && res.mbps > 0 ? res.mbps : -1;
+        node.metrics = { ...node.metrics, downloadMbps: mbps > 0 ? mbps : undefined, lastTestedAt: Date.now() };
+        logs.push(
+          mbps > 0
+            ? `[${new Date().toLocaleTimeString()}] [带宽测速] ${node.name}: ${mbps} Mbps（${res.viaProxy ? '经代理实测' : '直连'}）`
+            : `[${new Date().toLocaleTimeString()}] [带宽测速] ERROR ${node.name} 失败：${res.error || '超时'}`,
+        );
+        persist();
+        return mbps;
+      }
+      const t0 = Date.now();
+      try {
+        const res = await fetch('https://speed.cloudflare.com/__down?bytes=500000');
+        const buf = await res.arrayBuffer();
+        const mbps = Math.round(((buf.byteLength * 8) / (Math.max(1, Date.now() - t0) / 1000) / 1_000_000) * 10) / 10;
+        node.metrics = { ...node.metrics, downloadMbps: mbps, lastTestedAt: Date.now() };
+        persist();
+        return mbps;
+      } catch {
+        return -1;
+      }
+    },
+    probeUnlock: async (nodeId) => {
+      const node = state.nodes.find((n) => n.id === nodeId);
+      if (!node) return [];
+      if (window.omniAndroidBridge) {
+        const ports = await ensureAndroidProbeCore(nodeId);
+        if (!ports.ready) {
+          logs.push(`[${new Date().toLocaleTimeString()}] [解锁检测] 临时测速内核未能启动，无法检测 ${node.name}`);
+          return [];
+        }
+        const chromeUa = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+        const res = await withAndroidClashNode(
+          ports.apiPort,
+          nodeId,
+          ports.isMain ? state.status.activeNodeId : undefined,
+          !ports.isMain,
+          () =>
+            runUnlockProbeSuite(async (url) => {
+              const r = await androidAsyncInvoke<{
+                ok?: boolean;
+                status?: number;
+                body?: string;
+                finalUrl?: string;
+                originatingUrl?: string;
+                error?: string;
+              }>(
+                'httpFetchAsync',
+                { url, userAgent: chromeUa, connectTimeoutMs: 5500, useLocalProxy: true, proxyPort: ports.mixedPort },
+                9500,
+              );
+              return {
+                ok: Boolean(r.ok),
+                status: r.status || 0,
+                body: r.body || '',
+                finalUrl: r.finalUrl || url,
+                headers: r.originatingUrl ? { 'x-originating-url': r.originatingUrl } : undefined,
+                error: r.error,
+              };
+            }),
+        );
+        node.metrics = {
+          ...node.metrics,
+          unlockDetails: res.details,
+          unlockedServices: res.unlockedServices,
+          lastTestedAt: Date.now(),
+        };
+        const summary = res.details
+          .map((x) => `${x.name}${x.status === 'full' ? '✓' : x.status === 'partial' ? '~' : '✗'}`)
+          .join(' ');
+        logs.push(`[${new Date().toLocaleTimeString()}] [解锁检测] ${node.name}: ${summary}`);
+        persist();
+        return res.unlockedServices;
+      }
+      return [];
+    },
+    cleanDeadNodes: async () => {
+      const alive = state.nodes.filter((n) => n.metrics?.latencyMs !== -1);
+      const removed = state.nodes.length - alive.length;
+      state.nodes = alive;
+      persist();
+      return removed;
+    },
+    exportFullBackup: async () => JSON.stringify({
+      settings: state.settings,
+      subscriptions: state.subscriptions,
+      nodes: state.nodes,
+      proxyGroups: state.proxyGroups,
+      chains: state.chains,
+      hostedServers: state.hostedServers,
+      rules: state.rules,
+      rewrites: state.rewrites,
+      scenarios: state.scenarios,
+    }, null, 2),
+    importFullBackup: async (jsonText) => {
+      const parsed = JSON.parse(jsonText) as Partial<AppStateSnapshot>;
+      if (parsed.settings) state.settings = { ...defaultSettings, ...parsed.settings };
+      if (parsed.subscriptions) state.subscriptions = parsed.subscriptions;
+      if (parsed.nodes) state.nodes = parsed.nodes;
+      if (parsed.proxyGroups) state.proxyGroups = parsed.proxyGroups;
+      if (parsed.chains) state.chains = parsed.chains;
+      if (parsed.hostedServers) state.hostedServers = parsed.hostedServers;
+      if (parsed.rules) state.rules = parsed.rules;
+      if (parsed.rewrites) state.rewrites = parsed.rewrites;
+      if (parsed.scenarios) state.scenarios = parsed.scenarios;
+      persist();
+    },
+    listCores: async () => structuredClone(state.cores),
+    downloadCore: async (core) => {
+      const target = state.cores.find((c) => c.core === core) as CoreBinaryInfo | undefined;
+      if (target) {
+        target.installed = true;
+        target.version = 'latest';
+      }
+      return { ok: true, message: `已标记 ${core} 就绪`, info: target };
+    },
+    setCoreBinaryPath: async (core, binaryPath) => {
+      const target = state.cores.find((c) => c.core === core)!;
+      target.binaryPath = binaryPath;
+      target.installed = Boolean(binaryPath);
+      return structuredClone(target);
+    },
+    previewCompiledConfig: async () =>
+      compileRuntimeBundle({
+        nodes: state.nodes,
+        activeNodeId: state.status.activeNodeId,
+        proxyGroups: state.proxyGroups,
+        chains: state.chains,
+        activeChainId: state.status.activeChainId,
+        rules: state.rules,
+        scenarios: state.scenarios,
+        settings: state.settings,
+      }),
+    getConnections: async (): Promise<ActiveConnection[]> => {
+      if (window.omniAndroidBridge && state.status.connected) {
+        try {
+          const r = await androidAsyncInvoke<{ ok?: boolean; body?: string }>(
+            'httpFetchAsync',
+            { url: `http://127.0.0.1:${state.settings.apiPort || 9090}/connections`, userAgent: 'OmniVPN', connectTimeoutMs: 2500 },
+            4000,
+          );
+          if (r.ok && r.body) {
+            const data = JSON.parse(r.body) as {
+              connections?: Array<{
+                id: string;
+                upload: number;
+                download: number;
+                start: string;
+                chains: string[];
+                rule: string;
+                metadata?: { host?: string; destinationIP?: string; destinationPort?: string; network?: string };
+              }>;
+            };
+            return (data.connections || []).map((c) => ({
+              id: c.id,
+              host: c.metadata?.host || c.metadata?.destinationIP || 'unknown',
+              destinationIp: c.metadata?.destinationIP,
+              port: Number(c.metadata?.destinationPort || 0),
+              network: c.metadata?.network === 'udp' ? 'udp' : 'tcp',
+              rule: c.rule || 'MATCH',
+              chain: c.chains || [],
+              uploadBytes: c.upload || 0,
+              downloadBytes: c.download || 0,
+              startTime: Date.parse(c.start) || Date.now(),
+            }));
+          }
+        } catch { /* ignore */ }
+      }
+      return [];
+    },
+    closeConnection: async () => {},
+    getRecentLogs: async () => {
+      if (window.omniAndroidBridge) {
+        try {
+          const r = JSON.parse(window.omniAndroidBridge.invoke('getCoreLogs', '{}')) as { logs?: string[] };
+          if (Array.isArray(r.logs) && r.logs.length > 0) return [...logs, ...r.logs];
+        } catch { /* ignore */ }
+      }
+      return [...logs];
+    },
+    clearLogs: async () => {
+      logs.length = 0;
+      if (window.omniAndroidBridge) {
+        try { window.omniAndroidBridge.invoke('clearCoreLogs', '{}'); } catch { /* ignore */ }
+      }
+    },
+    onLog: (cb: (line: string) => void) => {
+      const handler = (evt: Event) => {
+        const line = (evt as CustomEvent<string>).detail;
+        if (typeof line === 'string' && line) cb(line);
+      };
+      window.addEventListener('omni-core-log', handler);
+      return () => window.removeEventListener('omni-core-log', handler);
+    },
+    askAi: async (prompt) =>
+      askAiAssistant({
+        prompt,
+        config: state.settings.ai,
+        nodes: state.nodes,
+        status: state.status,
+        settings: state.settings,
+        cores: state.cores,
+        recentLogs: logs,
+      }),
+    runDiagnostics: async () =>
+      runSmartDiagnostics({
+        status: state.status,
+        settings: state.settings,
+        nodes: state.nodes,
+        cores: state.cores,
+        recentLogs: logs,
+      }),
+    previewVpsScript: async (config) => generateVpsDeployScript(config),
+    deployVps: async (config) => ({
+      ok: false,
+      logs: generateVpsDeployScript(config),
+      error: 'SSH 远程部署需要在桌面端或 Linux 守护进程模式下执行。',
+    }),
+    saveHostedServer: async (server: HostedServerProfile) => {
+      const idx = state.hostedServers.findIndex((s) => s.id === server.id);
+      if (idx >= 0) state.hostedServers[idx] = server;
+      else state.hostedServers.unshift(server);
+      persist();
+      return structuredClone(server);
+    },
+    deleteHostedServer: async (serverId) => {
+      state.hostedServers = state.hostedServers.filter((s) => s.id !== serverId);
+      persist();
+    },
+    startLocalHostedServer: async (serverId) => {
+      const srv = state.hostedServers.find((s) => s.id === serverId);
+      if (srv) srv.running = true;
+      persist();
+      return { ok: true, message: '已在本地模拟启动自托管多协议服务端（桌面端/Linux Daemon 将直接拉起真实 sing-box 服务端进程）' };
+    },
+    stopLocalHostedServer: async (serverId) => {
+      const srv = state.hostedServers.find((s) => s.id === serverId);
+      if (srv) srv.running = false;
+      persist();
+      return { ok: true, message: '已停止本机自托管 VPN 服务端' };
+    },
+    deployHostedServerRemote: async (serverId) => {
+      const srv = state.hostedServers.find((s) => s.id === serverId);
+      if (!srv) return { ok: false, logs: '', error: '未找到托管服务器' };
+      const compiled = compileHostedServerConfig(srv);
+      return {
+        ok: false,
+        logs: compiled.remoteDeployScript,
+        error: '远程 SSH 部署请在桌面端或 Linux Daemon 运行，或直接复制上方部署脚本到 VPS 执行。',
+      };
+    },
+    generateHostedClientBundle: async (serverId, userId) => {
+      const srv = state.hostedServers.find((s) => s.id === serverId);
+      if (!srv) throw new Error('未找到托管服务器');
+      const user = srv.users.find((u) => u.id === userId) || srv.users[0];
+      const compiled = compileHostedServerConfig(srv);
+      const client = generateClientUrisForUser(srv, user);
+      return {
+        ...client,
+        singBoxServerJson: compiled.singBoxServerJson,
+        dockerComposeYaml: compiled.dockerComposeYaml,
+        firewallCommands: compiled.firewallCommands,
+      };
+    },
+    syncPush: async () => {
+      const payload: SyncPayload = {
+        schemaVersion: 1,
+        updatedAt: Date.now(),
+        deviceId: state.settings.sync.deviceId,
+        devicePlatform: platform,
+        subscriptions: state.subscriptions,
+        nodes: state.nodes,
+        proxyGroups: state.proxyGroups,
+        chains: state.chains,
+        hostedServers: state.hostedServers,
+        rules: state.rules,
+        rewrites: state.rewrites,
+        overrideScripts: state.overrideScripts,
+        scenarios: state.scenarios,
+        subStorePipeline: state.subStorePipeline,
+      };
+      const androidClient: SyncHttpClient | undefined = window.omniAndroidBridge
+        ? async (req) => {
+            const r = await androidAsyncInvoke<{ ok?: boolean; status?: number; text?: string; error?: string }>(
+              'httpRequestAsync',
+              {
+                url: req.url,
+                method: req.method,
+                headers: req.headers || {},
+                body: req.body,
+                connectTimeoutMs: 12000,
+                useLocalProxy: state.status.connected,
+              },
+              18000,
+            );
+            return { ok: Boolean(r.ok), status: r.status || 0, text: r.text || '' };
+          }
+        : undefined;
+      const res = await pushEncryptedVault(state.settings.sync, payload, androidClient);
+      if (res.vaultId && res.vaultId !== state.settings.sync.vaultId) {
+        state.settings.sync.vaultId = res.vaultId;
+      }
+      state.settings.sync.lastSyncedAt = res.updatedAt;
+      persist();
+      return res;
+    },
+    syncPull: async () => {
+      const androidClient: SyncHttpClient | undefined = window.omniAndroidBridge
+        ? async (req) => {
+            const r = await androidAsyncInvoke<{ ok?: boolean; status?: number; text?: string; error?: string }>(
+              'httpRequestAsync',
+              {
+                url: req.url,
+                method: req.method,
+                headers: req.headers || {},
+                connectTimeoutMs: 12000,
+                useLocalProxy: state.status.connected,
+              },
+              18000,
+            );
+            return { ok: Boolean(r.ok), status: r.status || 0, text: r.text || '' };
+          }
+        : undefined;
+      const remote = await pullEncryptedVault(state.settings.sync, androidClient);
+      const merged = mergeSyncPayloads(
+        {
+          schemaVersion: 1,
+          updatedAt: state.settings.sync.lastSyncedAt || 0,
+          deviceId: state.settings.sync.deviceId,
+          devicePlatform: platform,
+          subscriptions: state.subscriptions,
+          nodes: state.nodes,
+          proxyGroups: state.proxyGroups,
+          chains: state.chains,
+          hostedServers: state.hostedServers,
+          rules: state.rules,
+          rewrites: state.rewrites,
+          overrideScripts: state.overrideScripts,
+          scenarios: state.scenarios,
+          subStorePipeline: state.subStorePipeline,
+        },
+        remote,
+      );
+      state.subscriptions = merged.subscriptions;
+      state.nodes = merged.nodes;
+      state.proxyGroups = merged.proxyGroups;
+      state.chains = merged.chains;
+      state.hostedServers = merged.hostedServers || [];
+      state.rules = merged.rules;
+      state.rewrites = merged.rewrites;
+      state.overrideScripts = merged.overrideScripts || state.overrideScripts;
+      state.scenarios = merged.scenarios;
+      state.subStorePipeline = merged.subStorePipeline;
+      state.settings.sync.lastSyncedAt = Date.now();
+      persist();
+      return { ok: true, message: '已解密拉取并合并六端同步配置', mergedNodes: merged.nodes.length };
+    },
+    checkAppUpdate: async (): Promise<AppUpdateInfo> => {
+      const cfg = state.settings.updater || { enabled: true, githubRepo: 'zhangzhimiao1994/omnivpn' };
+      let currentVersion = APP_VERSION;
+      if (window.omniAndroidBridge) {
+        try {
+          const v = JSON.parse(window.omniAndroidBridge.invoke('getAppVersion', '{}')) as { version?: string };
+          if (v.version) currentVersion = v.version;
+        } catch { /* ignore */ }
+      }
+
+      const apiUrl = `https://api.github.com/repos/${cfg.githubRepo.trim()}/releases/latest`;
+      try {
+        let body = '';
+        let status = 0;
+        if (window.omniAndroidBridge) {
+          const res = await androidAsyncInvoke<{ ok: boolean; status?: number; body?: string; error?: string }>(
+            'httpFetchAsync',
+            { url: apiUrl, userAgent: 'OmniVPN-Updater', authToken: cfg.githubToken || '', connectTimeoutMs: 4500 },
+            7000,
+          );
+          status = res.status || 0;
+          if (!res.ok || !res.body) {
+            const hint = status === 404 ? '（私有仓库需填写 GitHub Token；公开库留空即可）' : '';
+            return { currentVersion, latestVersion: currentVersion, hasUpdate: false, releaseNotes: '', error: `检查失败: ${res.error || `HTTP ${status}`}${hint}` };
+          }
+          body = res.body;
+        } else {
+          const headers: Record<string, string> = { Accept: 'application/vnd.github+json' };
+          if (cfg.githubToken?.trim()) headers.Authorization = `Bearer ${cfg.githubToken.trim()}`;
+          const res = await fetch(apiUrl, { headers });
+          status = res.status;
+          if (!res.ok) {
+            const hint = status === 404 ? '（私有仓库需填写 GitHub Token；公开库留空即可）' : '';
+            return { currentVersion, latestVersion: currentVersion, hasUpdate: false, releaseNotes: '', error: `检查失败: HTTP ${status}${hint}` };
+          }
+          body = await res.text();
+        }
+
+        const releaseJson = JSON.parse(body);
+        return parseGitHubReleaseToUpdateInfo({
+          releaseJson,
+          currentVersion,
+          platform,
+          mirrorPrefix: cfg.mirrorPrefix,
+        });
+      } catch (e) {
+        return {
+          currentVersion,
+          latestVersion: currentVersion,
+          hasUpdate: false,
+          releaseNotes: '',
+          error: `检查更新失败: ${e instanceof Error ? e.message : String(e)}`,
+        };
+      }
+    },
+    downloadAndInstallUpdate: async (info) => {
+      if (!info.downloadUrl || !info.assetName) {
+        return { ok: false, message: '未找到适配当前系统的安装包' };
+      }
+      if (window.omniAndroidBridge) {
+        const res = JSON.parse(
+          window.omniAndroidBridge.invoke(
+            'downloadAndInstallApk',
+            JSON.stringify({
+              url: info.downloadUrl,
+              fileName: info.assetName,
+              authToken: state.settings.updater?.githubToken || '',
+            }),
+          ),
+        ) as { ok: boolean; message?: string; error?: string };
+        return { ok: res.ok, message: res.message || res.error || '已触发应用内下载安装' };
+      }
+      return { ok: false, message: '请在桌面端或 Android 客户端中使用应用内自动安装' };
+    },
+    onUpdateProgress: (cb: (p: UpdateDownloadProgress) => void) => {
+      const handler = (evt: Event) => {
+        const detail = (evt as CustomEvent<UpdateDownloadProgress>).detail;
+        if (detail) cb(detail);
+      };
+      window.addEventListener('omni-update-progress', handler);
+      return () => window.removeEventListener('omni-update-progress', handler);
+    },
+    getMitmStatus: async () => ({ enabled: false, running: false, port: 17899, caGenerated: false, totalIntercepted: 0, totalRewritten: 0, recentHits: [] }),
+    toggleMitm: async () => ({ enabled: false, running: false, port: 17899, caGenerated: false, totalIntercepted: 0, totalRewritten: 0, recentHits: [] }),
+    generateMitmCa: async () => ({ enabled: false, running: false, port: 17899, caGenerated: false, totalIntercepted: 0, totalRewritten: 0, recentHits: [] }),
+    exportMitmCaPem: async () => '',
+    getTailscaleStatus: async () => ({ installed: false, running: false, backendState: 'NotInstalled', peers: [], error: '本机 Tailscale CLI 控制仅支持桌面端/Linux，移动端可使用下方 sing-box 原生 Tailscale 端点' }),
+    tailscaleToggle: async () => ({ installed: false, running: false, backendState: 'NotInstalled', peers: [] }),
+    tailscaleSetExitNode: async () => ({ installed: false, running: false, backendState: 'NotInstalled', peers: [] }),
+    tailscaleSetAcceptRoutes: async () => ({ installed: false, running: false, backendState: 'NotInstalled', peers: [] }),
+  };
+
+  cachedLocalInitialState = structuredClone(state);
+  return bridge;
+}
+
+let cachedBridge: PlatformBridge | null = null;
+let cachedLocalInitialState: AppStateSnapshot | null = null;
+
+/** 移动端/本地模式下同步返回首帧状态，消除“正在初始化”等待页 */
+export function getInitialStateSync(): AppStateSnapshot | null {
+  getBridge();
+  return cachedLocalInitialState ? structuredClone(cachedLocalInitialState) : null;
+}
+
+export function getBridge(): PlatformBridge {
+  if (cachedBridge) return cachedBridge;
+  if (typeof window !== 'undefined' && window.omniBridge) {
+    cachedBridge = window.omniBridge;
+    return cachedBridge;
+  }
+  if (
+    typeof window !== 'undefined' &&
+    (window.location.protocol === 'http:' || window.location.protocol === 'https:') &&
+    window.location.port !== '5173' &&
+    !window.omniAndroidBridge &&
+    !window.omniHarmonyBridge &&
+    !window.webkit?.messageHandlers?.omniIosBridge
+  ) {
+    cachedBridge = createHttpDaemonBridge('');
+    return cachedBridge;
+  }
+  cachedBridge = createLocalCoreBridge();
+  return cachedBridge;
+}
