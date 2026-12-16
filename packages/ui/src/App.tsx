@@ -252,13 +252,17 @@ export const App: React.FC = () => {
     };
     window.addEventListener('omni-incoming-import', onIncomingImport);
 
-    // 主动消费 Android 冷启动时通过分享/深链传入的待导入内容（避免早于 React 挂载丢失）
+    // 主动消费 Android / iOS 冷启动时通过分享/深链传入的待导入内容（避免早于 React 挂载丢失）
     if (window.omniAndroidBridge) {
       try {
         const pending = JSON.parse(window.omniAndroidBridge.invoke('consumePendingImport', '{}')) as { text?: string };
         if (pending.text && pending.text.trim()) {
           handleIncomingText(pending.text).catch(() => {});
         }
+      } catch { /* ignore */ }
+    } else if (window.webkit?.messageHandlers?.omniIosBridge) {
+      try {
+        window.webkit.messageHandlers.omniIosBridge.postMessage({ method: 'consumePendingIncoming', payload: {} });
       } catch { /* ignore */ }
     }
 

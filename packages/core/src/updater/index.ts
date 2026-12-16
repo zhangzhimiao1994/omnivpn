@@ -4,7 +4,7 @@
  */
 import type { PlatformOS } from '../types/index.js';
 
-export const APP_VERSION = '1.0.5';
+export const APP_VERSION = '1.0.6';
 
 export const DEFAULT_GITHUB_MIRRORS = [
   'https://ghfast.top/',
@@ -99,6 +99,12 @@ export function selectReleaseAssetForPlatform(
     return (
       assets.find((a) => lower(a.name).endsWith('.appimage')) ||
       assets.find((a) => lower(a.name).endsWith('.deb'))
+    );
+  }
+  if (platform === 'ios') {
+    return (
+      assets.find((a) => lower(a.name).endsWith('.ipa') && !lower(a.name).includes('unsigned')) ||
+      assets.find((a) => lower(a.name).endsWith('.ipa'))
     );
   }
   return undefined;

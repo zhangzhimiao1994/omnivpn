@@ -265,8 +265,159 @@ jobs:
           path: |
             android-dist/*.apk
 
+  build-ios:
+    runs-on: macos-15
+    env:
+      OMNIVPN_PRO_DIR: ${{ github.workspace }}/pro-core
+      OMNIVPN_PRO_KEY: ${{ secrets.OMNIVPN_PRO_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout private Pro core
+        uses: actions/checkout@v4
+        with:
+          repository: zhangzhimiao1994/omnivpn-pro-core
+          ssh-key: ${{ secrets.PRO_CORE_SSH_KEY }}
+          path: pro-core
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - run: npm install
+      - run: npm run build:core
+      - run: npm run build:ui
+      - run: npm run sync:platforms
+      - run: node scripts/gen-icon.mjs
+      - name: Cache iOS Libbox.xcframework
+        uses: actions/cache@v4
+        with:
+          path: apps/ios/Frameworks/Libbox.xcframework
+          key: libbox-ios-v${{ env.SING_BOX_VER }}-go1.26-v1
+      - name: Build Libbox.xcframework & sync offline rules
+        run: |
+          chmod +x apps/ios/scripts/fetch-libbox.sh
+          SING_BOX_VER="${SING_BOX_VER}" bash apps/ios/scripts/fetch-libbox.sh --skip-xcodegen
+          OBJC_H=$(find apps/ios/Frameworks/Libbox.xcframework -name "Libbox.objc.h" | head -n 1 || true)
+          if [ -n "$OBJC_H" ]; then
+            echo "=== Libbox.objc.h protocols ==="
+            grep -E "^@protocol Libbox(PlatformInterface|CommandServerHandler)|^- \(" "$OBJC_H" | head -n 120 || true
+          fi
+      - name: Generate Xcode project & build iOS IPA
+        env:
+          IOS_CERT_P12_BASE64: ${{ secrets.IOS_CERT_P12_BASE64 }}
+          IOS_CERT_P12_PASSWORD: ${{ secrets.IOS_CERT_P12_PASSWORD }}
+          IOS_APP_PROFILE_BASE64: ${{ secrets.IOS_APP_PROFILE_BASE64 }}
+          IOS_TUNNEL_PROFILE_BASE64: ${{ secrets.IOS_TUNNEL_PROFILE_BASE64 }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          IOS_BUNDLE_ID: ${{ secrets.IOS_BUNDLE_ID }}
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          brew install xcodegen
+
+          sed -i '' "s/MARKETING_VERSION: \"[^\"]*\"/MARKETING_VERSION: \"${VER}\"/g" apps/ios/project.yml
+          if [ -n "${IOS_BUNDLE_ID:-}" ]; then
+            APP_GROUP="group.${IOS_BUNDLE_ID}"
+            sed -i '' "s/PRODUCT_BUNDLE_IDENTIFIER: com.omnivpn.ios.PacketTunnel/PRODUCT_BUNDLE_IDENTIFIER: ${IOS_BUNDLE_ID}.PacketTunnel/g" apps/ios/project.yml
+            sed -i '' "s/PRODUCT_BUNDLE_IDENTIFIER: com.omnivpn.ios/PRODUCT_BUNDLE_IDENTIFIER: ${IOS_BUNDLE_ID}/g" apps/ios/project.yml
+            sed -i '' "s/group.com.omnivpn.shared/${APP_GROUP}/g" apps/ios/project.yml
+          fi
+          if [ -n "${IOS_TEAM_ID:-}" ]; then
+            sed -i '' "s/DEVELOPMENT_TEAM: \"\"/DEVELOPMENT_TEAM: \"${IOS_TEAM_ID}\"/g" apps/ios/project.yml
+          fi
+
+          (cd apps/ios && xcodegen generate)
+          mkdir -p ios-dist
+
+          if [ -n "${IOS_CERT_P12_BASE64:-}" ] && [ -n "${IOS_APP_PROFILE_BASE64:-}" ] && [ -n "${IOS_TUNNEL_PROFILE_BASE64:-}" ]; then
+            echo "检测到 Apple 签名 Secrets，开始构建已签名 iOS .ipa..."
+            KEYCHAIN_PATH="${RUNNER_TEMP}/omnivpn-ios.keychain-db"
+            KEYCHAIN_PASS="omnivpn-ci-$(date +%s)"
+            P12_PATH="${RUNNER_TEMP}/cert.p12"
+            APP_PROF="${RUNNER_TEMP}/app.mobileprovision"
+            TUN_PROF="${RUNNER_TEMP}/tunnel.mobileprovision"
+
+            printf '%s' "$IOS_CERT_P12_BASE64" | tr -d '\r\n ' | base64 -d > "$P12_PATH"
+            printf '%s' "$IOS_APP_PROFILE_BASE64" | tr -d '\r\n ' | base64 -d > "$APP_PROF"
+            printf '%s' "$IOS_TUNNEL_PROFILE_BASE64" | tr -d '\r\n ' | base64 -d > "$TUN_PROF"
+
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security import "$P12_PATH" -P "${IOS_CERT_P12_PASSWORD:-}" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security list-keychain -d user -s "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+            mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+            APP_UUID=$(security cms -D -i "$APP_PROF" | plutil -extract UUID raw -)
+            TUN_UUID=$(security cms -D -i "$TUN_PROF" | plutil -extract UUID raw -)
+            APP_NAME=$(security cms -D -i "$APP_PROF" | plutil -extract Name raw -)
+            TUN_NAME=$(security cms -D -i "$TUN_PROF" | plutil -extract Name raw -)
+            cp "$APP_PROF" ~/Library/MobileDevice/Provisioning\ Profiles/"${APP_UUID}.mobileprovision"
+            cp "$TUN_PROF" ~/Library/MobileDevice/Provisioning\ Profiles/"${TUN_UUID}.mobileprovision"
+
+            BUNDLE_ID="${IOS_BUNDLE_ID:-com.omnivpn.ios}"
+            xcodebuild -project apps/ios/OmniVPN.xcodeproj \
+              -scheme OmniVPN \
+              -configuration Release \
+              -sdk iphoneos \
+              -archivePath apps/ios/build/OmniVPN.xcarchive \
+              CODE_SIGN_STYLE=Manual \
+              DEVELOPMENT_TEAM="${IOS_TEAM_ID}" \
+              archive
+
+            cat > "${RUNNER_TEMP}/ExportOptions.plist" <<PLIST
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0">
+            <dict>
+              <key>method</key><string>ad-hoc</string>
+              <key>signingStyle</key><string>manual</string>
+              <key>teamID</key><string>${IOS_TEAM_ID}</string>
+              <key>provisioningProfiles</key>
+              <dict>
+                <key>${BUNDLE_ID}</key><string>${APP_NAME}</string>
+                <key>${BUNDLE_ID}.PacketTunnel</key><string>${TUN_NAME}</string>
+              </dict>
+            </dict>
+            </plist>
+            PLIST
+
+            xcodebuild -exportArchive \
+              -archivePath apps/ios/build/OmniVPN.xcarchive \
+              -exportOptionsPlist "${RUNNER_TEMP}/ExportOptions.plist" \
+              -exportPath apps/ios/build/export
+            cp apps/ios/build/export/OmniVPN.ipa "ios-dist/OmniVPN-${VER}-ios.ipa"
+          else
+            echo "未配置 Apple 签名 Secrets，构建未签名真机 ARM64 .ipa（支持 TrollStore / 个人证书重签）..."
+            xcodebuild -project apps/ios/OmniVPN.xcodeproj \
+              -scheme OmniVPN \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath apps/ios/build/dd \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              build
+
+            APP_PATH="apps/ios/build/dd/Build/Products/Release-iphoneos/OmniVPN.app"
+            test -d "$APP_PATH"
+            test -d "$APP_PATH/PlugIns/PacketTunnel.appex"
+            mkdir -p apps/ios/build/ipa/Payload
+            cp -R "$APP_PATH" apps/ios/build/ipa/Payload/OmniVPN.app
+            (cd apps/ios/build/ipa && zip -qry "${GITHUB_WORKSPACE}/ios-dist/OmniVPN-${VER}-ios-unsigned.ipa" Payload)
+          fi
+          ls -lh ios-dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa
+          path: |
+            ios-dist/*.ipa
+
   publish-release:
-    needs: [build-windows, build-macos, build-linux, build-android]
+    needs: [build-windows, build-macos, build-linux, build-android, build-ios]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -299,6 +450,7 @@ jobs:
           | Linux (x64) | \`OmniVPN-${VER}-linux-x86_64.AppImage\` / \`OmniVPN-${VER}-linux-amd64.deb\` | 桌面安装包（内置 sing-box） |
           | Android (主流 64 位推荐) | \`OmniVPN-${VER}-android-arm64.apk\` | 约 28MB 精简版（内置 arm64 sing-box + TUN + 精确规则集） |
           | Android (全架构通用) | \`OmniVPN-${VER}-android.apk\` | 全架构兼容版（老旧 32 位手机或模拟器使用） |
+          | iOS (ARM64) | \`OmniVPN-${VER}-ios-unsigned.ipa\`（或已签名 \`.ipa\`） | 内置 \`sing-box ${SING_BOX_VER}\` Libbox + 50MB 内存保护 + 离线规则集，支持巨魔/自签/Xcode 装机与 TestFlight（详见 [iOS 安装指南](https://github.com/zhangzhimiao1994/omnivpn/blob/main/docs/IOS_GUIDE.md)） |
           | Linux / NAS 服务端 | \`omnivpn-linux-daemon-${TAG}.tar.gz\` | 无头守护进程与 Web 控制台 |
           | 加密同步服务端 | \`omnivpn-sync-server-${TAG}.tar.gz\` | 自建同步中枢 |
 
@@ -307,7 +459,7 @@ jobs:
           > xattr -cr /Applications/OmniVPN.app
           > \`\`\`
           >
-          > iOS (\`.ipa\`) 与 HarmonyOS NEXT (\`.hap\`) 受开发者证书签名限制，需在本地打开 \`apps/ios\`（运行 \`scripts/fetch-libbox.sh\`）或 \`apps/harmonyos\`（运行 \`scripts/fetch-harmony-core.sh\`）签名编译。
+          > **iOS 安装说明**：iOS 系统要求 VPN（\`NetworkExtension\`）必须使用付费 Apple 开发者证书或巨魔商店（TrollStore）签名安装。拥有 Apple 开发者账号可直接按 [docs/IOS_GUIDE.md](https://github.com/zhangzhimiao1994/omnivpn/blob/main/docs/IOS_GUIDE.md) 5 分钟完成 Xcode 真机安装 / TestFlight / CI 自动签名。HarmonyOS NEXT (\`.hap\`) 请在本地打开 \`apps/harmonyos\` 签名编译。
 
           完整变更说明见 [CHANGELOG.md](https://github.com/zhangzhimiao1994/omnivpn/blob/main/CHANGELOG.md)，校验请核对 \`SHA256SUMS.txt\`。
           EOF

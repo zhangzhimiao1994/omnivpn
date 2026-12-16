@@ -2,6 +2,14 @@
 
 版本号遵循 [Semantic Versioning](https://semver.org/)。
 
+## [v1.0.6] - 2026-12-16
+
+### iOS 原生完整版（内置 sing-box 1.14.9 Libbox + 50MB 内存保护 + CI 自动打 IPA）
+- **真实 `sing-box 1.14.9` iOS 内核与 50MB 内存防崩**：重写 `PacketTunnelProvider` 与 `LibboxPlatformBridge` 对接 `sing-box 1.14.9` `LibboxCommandServer` API，默认启用 `with_low_memory` 与 `oomKillerEnabled`，自动将 `cache.db` 重定向至 App Group 可写目录、内置 3 份离线 `.srs` 精确规则集并自动剔除超大广告规则集，避免触碰 iOS 50MB 扩展内存硬上限。
+- **全功能 iOS 原生桥接与安全区适配**：`WebBridgeView` 新增自定义 `WKURLSchemeHandler`（`omnivpn-app://`）彻底规避 `file://` 加载 ES Module 限制；完整打通订阅拉取（免 CORS）、Clash API 真测速与原生 TCP Ping、8 平台解锁探测、外网多点测速、带宽测速、实时连接/流量/日志读取、AI 管家、六端加密同步与深链导入；支持已连接状态下热重载切换节点不断开 VPN。
+- **苹果合规 1024px 应用图标与一键构建脚本**：`scripts/gen-icon.mjs` 自动生成不透明 1024×1024 `Assets.xcassets/AppIcon.appiconset`；重写 `apps/ios/scripts/fetch-libbox.sh`，支持传入自定义 `--bundle-id` / `--team-id` 一键编译 `Libbox.xcframework` 并生成 `OmniVPN.xcodeproj`。
+- **GitHub Actions 全自动构建 iOS `.ipa`**：新增 `build-ios` 流水线，无签名 Secret 时自动编译并发布 ARM64 `OmniVPN-*-ios-unsigned.ipa`（支持 TrollStore / 证书重签），配置 Apple 签名 Secrets 后自动产出已签名 `.ipa`；配套新增 [docs/IOS_GUIDE.md](./docs/IOS_GUIDE.md)。
+
 ## [v1.0.5] - 2026-12-15
 
 ### Android 下拉控制中心快捷磁贴一键直连与长按打开应用

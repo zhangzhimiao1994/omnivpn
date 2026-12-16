@@ -38,6 +38,8 @@ apps/desktop/resources/cores/
 apps/android/app/libs/*.aar
 apps/android/app/src/main/jniLibs/
 apps/ios/Frameworks/
+apps/ios/PacketTunnel/Rules/
+apps/ios/build/
 apps/harmonyos/entry/libs/
 
 # Open-Core 私有核心临时覆盖目录与自动生成的路由文件（严禁进入公开仓库）

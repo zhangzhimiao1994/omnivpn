@@ -83,10 +83,14 @@ export function maskHost(host: string, enabled: boolean): string {
   return '***';
 }
 
-// Android 原生非阻塞异步调用分发器（彻底避免同步 @JavascriptInterface 卡死 WebView JS 线程）
+// Android / iOS 原生非阻塞异步调用分发器（彻底避免同步调用卡死 WebView JS 线程）
 const androidPendingReqs = new Map<string, { resolve: (v: unknown) => void; timer: ReturnType<typeof setTimeout> }>();
 let androidListenerInstalled = false;
 let androidReqSeq = 0;
+
+function hasMobileNativeBridge(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.omniAndroidBridge || window.webkit?.messageHandlers?.omniIosBridge);
+}
 
 function ensureAndroidRespListener(): void {
   if (androidListenerInstalled || typeof window === 'undefined') return;
@@ -106,8 +110,10 @@ function ensureAndroidRespListener(): void {
 function androidAsyncInvoke<T>(method: string, payload: Record<string, unknown>, timeoutMs = 15000): Promise<T> {
   ensureAndroidRespListener();
   return new Promise<T>((resolve) => {
-    if (!window.omniAndroidBridge) {
-      resolve({ ok: false, error: 'Android bridge unavailable' } as T);
+    const isAndroid = Boolean(window.omniAndroidBridge);
+    const iosHandler = window.webkit?.messageHandlers?.omniIosBridge;
+    if (!isAndroid && !iosHandler) {
+      resolve({ ok: false, error: 'Mobile native bridge unavailable' } as T);
       return;
     }
     const reqId = `r_${Date.now()}_${++androidReqSeq}`;
@@ -117,7 +123,11 @@ function androidAsyncInvoke<T>(method: string, payload: Record<string, unknown>,
     }, timeoutMs);
     androidPendingReqs.set(reqId, { resolve: resolve as (v: unknown) => void, timer });
     try {
-      window.omniAndroidBridge.invoke(method, JSON.stringify({ ...payload, reqId }));
+      if (isAndroid && window.omniAndroidBridge) {
+        window.omniAndroidBridge.invoke(method, JSON.stringify({ ...payload, reqId }));
+      } else if (iosHandler) {
+        iosHandler.postMessage({ method, payload: { ...payload, reqId } });
+      }
     } catch (e) {
       clearTimeout(timer);
       androidPendingReqs.delete(reqId);
@@ -289,7 +299,7 @@ function createLocalCoreBridge(): PlatformBridge {
     subStorePipeline: saved.subStorePipeline || DEFAULT_SUBSTORE_PIPELINE,
     overrideScripts: saved.overrideScripts || [],
     cores: [
-      { core: 'sing-box', displayName: 'sing-box 全能主核', installed: isAndroid || isIos || isHarmony, version: '1.11.4', supportedProtocols: ['shadowsocks', 'vmess', 'vless', 'trojan', 'hysteria', 'hysteria2', 'tuic', 'anytls', 'shadowtls', 'wireguard', 'ssh', 'socks5', 'http'] },
+      { core: 'sing-box', displayName: 'sing-box 全能主核', installed: isAndroid || isIos || isHarmony, version: '1.14.9', supportedProtocols: ['shadowsocks', 'vmess', 'vless', 'trojan', 'hysteria', 'hysteria2', 'tuic', 'anytls', 'shadowtls', 'wireguard', 'ssh', 'socks5', 'http'] },
       { core: 'mihomo', displayName: 'Mihomo (Clash Meta)', installed: false, supportedProtocols: ['shadowsocks', 'shadowsocksr', 'vmess', 'vless', 'trojan', 'hysteria2', 'tuic', 'anytls', 'wireguard', 'mieru', 'ssh', 'socks5', 'http'] },
       { core: 'xray', displayName: 'Xray-core', installed: false, supportedProtocols: ['vless', 'vmess', 'trojan', 'shadowsocks', 'socks5'] },
       { core: 'amneziawg', displayName: 'AmneziaWG / WireGuard', installed: false, supportedProtocols: ['wireguard', 'amneziawg'] },
@@ -329,10 +339,10 @@ function createLocalCoreBridge(): PlatformBridge {
     } catch { /* 忽略原生调用异常 */ }
   };
 
-  // 监听 Android 系统通知栏点击「断开连接」事件，实时同步前端连接状态
+  // 监听 Android / iOS 系统通知栏、快捷磁贴与 VPN 状态变化事件，实时同步前端连接状态
   let lastConnectInitiatedAt = 0;
 
-  if (typeof window !== 'undefined' && window.omniAndroidBridge) {
+  if (typeof window !== 'undefined' && (window.omniAndroidBridge || isIos)) {
     const syncNodeByName = (nodeName?: string) => {
       if (!nodeName) return;
       const matched = state.nodes.find((n) => n.name === nodeName);
@@ -422,7 +432,7 @@ function createLocalCoreBridge(): PlatformBridge {
   const bridge: PlatformBridge = {
     getPlatform: () => platform,
     getState: async () => {
-      // Android 始终与原生核心/快捷磁贴保持真实连接状态与流量同步
+      // Android / iOS 始终与原生核心/系统 VPN 保持真实连接状态与流量同步
       if (window.omniAndroidBridge) {
         try {
           const st = JSON.parse(window.omniAndroidBridge.invoke('getTrafficStats', '{}')) as {
@@ -454,11 +464,45 @@ function createLocalCoreBridge(): PlatformBridge {
             }
           }
         } catch { /* ignore */ }
+      } else if (isIos) {
+        try {
+          const st = await androidAsyncInvoke<{
+            ok?: boolean;
+            running?: boolean;
+            upBytesPerSec?: number;
+            downBytesPerSec?: number;
+            totalUpBytes?: number;
+            totalDownBytes?: number;
+            lastError?: string;
+            timestamp?: number;
+          }>('getTrafficStatsAsync', { apiPort: state.settings.apiPort || 9090 }, 1500);
+          if (st.ok) {
+            if (st.running) {
+              state.status.connected = true;
+            } else if (state.status.connected && Date.now() - lastConnectInitiatedAt > 4000) {
+              state.status.connected = false;
+            }
+            if (st.lastError) state.status.lastError = st.lastError;
+            if (state.status.connected) {
+              state.status.traffic = {
+                upBytesPerSec: st.upBytesPerSec || 0,
+                downBytesPerSec: st.downBytesPerSec || 0,
+                totalUpBytes: st.totalUpBytes || 0,
+                totalDownBytes: st.totalDownBytes || 0,
+                activeConnections: state.status.traffic.activeConnections,
+                timestamp: st.timestamp || Date.now(),
+              };
+            }
+          }
+        } catch { /* ignore */ }
       }
       return structuredClone(state);
     },
     connect: async (params) => {
       lastConnectInitiatedAt = Date.now();
+      const effectiveSettings = isIos
+        ? { ...state.settings, tunMode: true, tunStack: 'mixed' as const, tunMtu: 4064, strictRoute: false }
+        : state.settings;
       const bundle = compileRuntimeBundle({
         nodes: state.nodes,
         activeNodeId: params?.nodeId || state.status.activeNodeId || state.nodes[0]?.id,
@@ -467,7 +511,7 @@ function createLocalCoreBridge(): PlatformBridge {
         activeChainId: params?.chainId ?? state.status.activeChainId,
         rules: state.rules,
         scenarios: state.scenarios,
-        settings: state.settings,
+        settings: effectiveSettings,
         overrideScripts: state.overrideScripts,
       });
       state.status.connected = true;
@@ -484,6 +528,7 @@ function createLocalCoreBridge(): PlatformBridge {
         core: bundle.primaryCore,
         config: bundle.configContent,
         mixedPort: state.settings.mixedPort || 7890,
+        apiPort: state.settings.apiPort || 9090,
         nodeName: chosenNode?.name || bundle.primaryCore,
         proxyMode: state.settings.proxyMode,
         bypassChinaApps: state.settings.bypassChinaApps ?? true,
@@ -580,7 +625,7 @@ function createLocalCoreBridge(): PlatformBridge {
       let lastErr = '';
 
       for (const ua of uaList) {
-        if (window.omniAndroidBridge) {
+        if (hasMobileNativeBridge()) {
           const resp = await androidAsyncInvoke<{ ok: boolean; status?: number; body?: string; userInfo?: string; error?: string }>(
             'httpFetchAsync',
             { url, userAgent: ua, connectTimeoutMs: 8000 },
@@ -622,7 +667,7 @@ function createLocalCoreBridge(): PlatformBridge {
         for (const p of res.proxyProviderUrls) {
           try {
             let pBody = '';
-            if (window.omniAndroidBridge) {
+            if (hasMobileNativeBridge()) {
               const pr = await androidAsyncInvoke<{ ok?: boolean; body?: string }>(
                 'httpFetchAsync',
                 { url: p.url, userAgent: 'clash-verge/v2.2.3', connectTimeoutMs: 8000 },
@@ -735,6 +780,34 @@ function createLocalCoreBridge(): PlatformBridge {
           );
           ms = res.latencyMs ?? -1;
         }
+      } else if (isIos) {
+        if (state.status.connected && loadedMainNodeIds.has(nodeId)) {
+          const apiPort = state.settings.apiPort || 9090;
+          const delayUrl = `http://127.0.0.1:${apiPort}/proxies/${encodeURIComponent(node.id)}/delay?timeout=${timeoutMs}&url=${encodeURIComponent(testUrl)}`;
+          const resp = await androidAsyncInvoke<{ ok?: boolean; body?: string; error?: string }>(
+            'httpFetchAsync',
+            { url: delayUrl, userAgent: 'OmniVPN', connectTimeoutMs: timeoutMs + 1000 },
+            timeoutMs + 3000,
+          );
+          try {
+            const parsed = resp.body ? (JSON.parse(resp.body) as { delay?: number; message?: string }) : {};
+            if (resp.ok && typeof parsed.delay === 'number' && parsed.delay > 0) {
+              ms = parsed.delay;
+              logs.push(`[${new Date().toLocaleTimeString()}] [真测速] ${node.name} -> ${testUrl} : ${ms} ms`);
+            } else {
+              logs.push(`[${new Date().toLocaleTimeString()}] [真测速] ERROR ${node.name} 失败：${parsed.message || resp.error || '超时'}`);
+            }
+          } catch {
+            logs.push(`[${new Date().toLocaleTimeString()}] [真测速] ERROR ${node.name} 失败：${resp.error || 'Clash API 无响应'}`);
+          }
+        } else {
+          const res = await androidAsyncInvoke<{ latencyMs?: number }>(
+            'tcpPingAsync',
+            { host: node.server, port: node.port, timeoutMs },
+            timeoutMs + 2000,
+          );
+          ms = res.latencyMs ?? -1;
+        }
       } else {
         ms = -1;
       }
@@ -751,10 +824,10 @@ function createLocalCoreBridge(): PlatformBridge {
     },
     checkConnectivity: async () => {
       const testUrl = state.settings.connectivityTestUrl || 'https://www.google.com/generate_204';
-      if (window.omniAndroidBridge) {
+      if (hasMobileNativeBridge()) {
         const p = await androidAsyncInvoke<{ ok?: boolean; status?: number; latencyMs?: number; error?: string }>(
           'httpProbeAsync',
-          { url: testUrl, timeoutMs: 6000 },
+          { url: testUrl, timeoutMs: 6000, useLocalProxy: state.status.connected, proxyPort: state.settings.mixedPort || 7890 },
           8000,
         );
         let exitIp: string | undefined;
@@ -762,7 +835,7 @@ function createLocalCoreBridge(): PlatformBridge {
           try {
             const ipR = await androidAsyncInvoke<{ ok?: boolean; body?: string }>(
               'httpFetchAsync',
-              { url: 'https://api.ipify.org?format=json', userAgent: 'OmniVPN', connectTimeoutMs: 4000, useLocalProxy: state.status.connected },
+              { url: 'https://api.ipify.org?format=json', userAgent: 'OmniVPN', connectTimeoutMs: 4000, useLocalProxy: state.status.connected, proxyPort: state.settings.mixedPort || 7890 },
               6000,
             );
             if (ipR.ok && ipR.body) exitIp = (JSON.parse(ipR.body) as { ip?: string }).ip;
@@ -777,7 +850,7 @@ function createLocalCoreBridge(): PlatformBridge {
       return {
         ok: false,
         latencyMs: -1,
-        message: '请在桌面端或 Android 客户端执行真实外网连通性探测',
+        message: '请在桌面端、Android 或 iOS 客户端执行真实外网连通性探测',
       };
     },
     runExternalBenchmark: async (targets) => {
@@ -785,10 +858,10 @@ function createLocalCoreBridge(): PlatformBridge {
       let exitIp: string | undefined;
       const items = await Promise.all(
         list.map(async (t) => {
-          if (window.omniAndroidBridge) {
+          if (hasMobileNativeBridge()) {
             const p = await androidAsyncInvoke<{ ok?: boolean; status?: number; latencyMs?: number; error?: string }>(
               'httpProbeAsync',
-              { url: t.url, timeoutMs: 6000 },
+              { url: t.url, timeoutMs: 6000, useLocalProxy: state.status.connected, proxyPort: state.settings.mixedPort || 7890 },
               8000,
             );
             return {
@@ -804,11 +877,11 @@ function createLocalCoreBridge(): PlatformBridge {
           return { id: t.id, name: t.name, url: t.url, ok: false, status: 0, latencyMs: -1, error: '浏览器预览模式受 CORS 限制' };
         }),
       );
-      if (window.omniAndroidBridge) {
+      if (hasMobileNativeBridge()) {
         try {
           const ipR = await androidAsyncInvoke<{ ok?: boolean; body?: string }>(
             'httpFetchAsync',
-            { url: 'https://api.ipify.org?format=json', userAgent: 'OmniVPN', connectTimeoutMs: 4000, useLocalProxy: state.status.connected },
+            { url: 'https://api.ipify.org?format=json', userAgent: 'OmniVPN', connectTimeoutMs: 4000, useLocalProxy: state.status.connected, proxyPort: state.settings.mixedPort || 7890 },
             6000,
           );
           if (ipR.ok && ipR.body) exitIp = (JSON.parse(ipR.body) as { ip?: string }).ip;
@@ -899,6 +972,36 @@ function createLocalCoreBridge(): PlatformBridge {
         );
         persist();
         return mbps;
+      } else if (isIos) {
+        const apiPort = state.settings.apiPort || 9090;
+        const mixedPort = state.settings.mixedPort || 7890;
+        const res = state.status.connected
+          ? await withAndroidClashNode(
+              apiPort,
+              nodeId,
+              state.status.activeNodeId,
+              false,
+              () =>
+                androidAsyncInvoke<{ ok?: boolean; mbps?: number; viaProxy?: boolean; error?: string }>(
+                  'httpDownloadSpeedAsync',
+                  { url: 'https://speed.cloudflare.com/__down?bytes=1500000', useLocalProxy: true, proxyPort: mixedPort, timeoutMs: 10000 },
+                  13000,
+                ),
+            )
+          : await androidAsyncInvoke<{ ok?: boolean; mbps?: number; viaProxy?: boolean; error?: string }>(
+              'httpDownloadSpeedAsync',
+              { url: 'https://speed.cloudflare.com/__down?bytes=1500000', useLocalProxy: false, timeoutMs: 10000 },
+              13000,
+            );
+        const mbps = res.ok && typeof res.mbps === 'number' && res.mbps > 0 ? res.mbps : -1;
+        node.metrics = { ...node.metrics, downloadMbps: mbps > 0 ? mbps : undefined, lastTestedAt: Date.now() };
+        logs.push(
+          mbps > 0
+            ? `[${new Date().toLocaleTimeString()}] [带宽测速] ${node.name}: ${mbps} Mbps（${res.viaProxy ? '经代理实测' : '直连'}）`
+            : `[${new Date().toLocaleTimeString()}] [带宽测速] ERROR ${node.name} 失败：${res.error || '超时'}`,
+        );
+        persist();
+        return mbps;
       }
       const t0 = Date.now();
       try {
@@ -939,6 +1042,55 @@ function createLocalCoreBridge(): PlatformBridge {
               }>(
                 'httpFetchAsync',
                 { url, userAgent: chromeUa, connectTimeoutMs: 5500, useLocalProxy: true, proxyPort: ports.mixedPort },
+                9500,
+              );
+              return {
+                ok: Boolean(r.ok),
+                status: r.status || 0,
+                body: r.body || '',
+                finalUrl: r.finalUrl || url,
+                headers: r.originatingUrl ? { 'x-originating-url': r.originatingUrl } : undefined,
+                error: r.error,
+              };
+            }),
+        );
+        node.metrics = {
+          ...node.metrics,
+          unlockDetails: res.details,
+          unlockedServices: res.unlockedServices,
+          lastTestedAt: Date.now(),
+        };
+        const summary = res.details
+          .map((x) => `${x.name}${x.status === 'full' ? '✓' : x.status === 'partial' ? '~' : '✗'}`)
+          .join(' ');
+        logs.push(`[${new Date().toLocaleTimeString()}] [解锁检测] ${node.name}: ${summary}`);
+        persist();
+        return res.unlockedServices;
+      } else if (isIos) {
+        if (!state.status.connected) {
+          logs.push(`[${new Date().toLocaleTimeString()}] [解锁检测] iOS 请先连接隧道后再执行 8 平台真实解锁检测`);
+          return [];
+        }
+        const apiPort = state.settings.apiPort || 9090;
+        const mixedPort = state.settings.mixedPort || 7890;
+        const safariUa = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+        const res = await withAndroidClashNode(
+          apiPort,
+          nodeId,
+          state.status.activeNodeId,
+          false,
+          () =>
+            runUnlockProbeSuite(async (url) => {
+              const r = await androidAsyncInvoke<{
+                ok?: boolean;
+                status?: number;
+                body?: string;
+                finalUrl?: string;
+                originatingUrl?: string;
+                error?: string;
+              }>(
+                'httpFetchAsync',
+                { url, userAgent: safariUa, connectTimeoutMs: 5500, useLocalProxy: true, proxyPort: mixedPort },
                 9500,
               );
               return {
@@ -1024,7 +1176,7 @@ function createLocalCoreBridge(): PlatformBridge {
         settings: state.settings,
       }),
     getConnections: async (): Promise<ActiveConnection[]> => {
-      if (window.omniAndroidBridge && state.status.connected) {
+      if (hasMobileNativeBridge() && state.status.connected) {
         try {
           const r = await androidAsyncInvoke<{ ok?: boolean; body?: string }>(
             'httpFetchAsync',
@@ -1067,6 +1219,11 @@ function createLocalCoreBridge(): PlatformBridge {
           const r = JSON.parse(window.omniAndroidBridge.invoke('getCoreLogs', '{}')) as { logs?: string[] };
           if (Array.isArray(r.logs) && r.logs.length > 0) return [...logs, ...r.logs];
         } catch { /* ignore */ }
+      } else if (isIos) {
+        try {
+          const r = await androidAsyncInvoke<{ logs?: string[] }>('getCoreLogsAsync', {}, 2000);
+          if (Array.isArray(r.logs) && r.logs.length > 0) return [...logs, ...r.logs];
+        } catch { /* ignore */ }
       }
       return [...logs];
     },
@@ -1074,6 +1231,8 @@ function createLocalCoreBridge(): PlatformBridge {
       logs.length = 0;
       if (window.omniAndroidBridge) {
         try { window.omniAndroidBridge.invoke('clearCoreLogs', '{}'); } catch { /* ignore */ }
+      } else if (isIos) {
+        notifyNative('clearCoreLogs', {});
       }
     },
     onLog: (cb: (line: string) => void) => {
@@ -1086,7 +1245,7 @@ function createLocalCoreBridge(): PlatformBridge {
     },
     askAi: async (prompt) => {
       const recent = await bridge.getRecentLogs();
-      const httpClient = window.omniAndroidBridge
+      const httpClient = hasMobileNativeBridge()
         ? async (
             url: string,
             opts: { method: string; headers: Record<string, string>; body: string; useProxy?: boolean },
@@ -1101,6 +1260,7 @@ function createLocalCoreBridge(): PlatformBridge {
                 body: opts.body,
                 connectTimeoutMs: 12000,
                 useLocalProxy: firstProxy,
+                proxyPort: state.settings.mixedPort || 7890,
               },
               22000,
             );
@@ -1114,6 +1274,7 @@ function createLocalCoreBridge(): PlatformBridge {
                   body: opts.body,
                   connectTimeoutMs: 12000,
                   useLocalProxy: !firstProxy,
+                  proxyPort: state.settings.mixedPort || 7890,
                 },
                 22000,
               );
@@ -1142,7 +1303,7 @@ function createLocalCoreBridge(): PlatformBridge {
       }),
     testAiConnection: async (cfg) => {
       const targetCfg = cfg || state.settings.ai;
-      const httpClient = window.omniAndroidBridge
+      const httpClient = hasMobileNativeBridge()
         ? async (
             url: string,
             opts: { method: string; headers: Record<string, string>; body: string; useProxy?: boolean },
@@ -1157,6 +1318,7 @@ function createLocalCoreBridge(): PlatformBridge {
                 body: opts.body,
                 connectTimeoutMs: 10000,
                 useLocalProxy: firstProxy,
+                proxyPort: state.settings.mixedPort || 7890,
               },
               15000,
             );
@@ -1170,6 +1332,7 @@ function createLocalCoreBridge(): PlatformBridge {
                   body: opts.body,
                   connectTimeoutMs: 10000,
                   useLocalProxy: !firstProxy,
+                  proxyPort: state.settings.mixedPort || 7890,
                 },
                 15000,
               );
@@ -1248,7 +1411,7 @@ function createLocalCoreBridge(): PlatformBridge {
         scenarios: state.scenarios,
         subStorePipeline: state.subStorePipeline,
       };
-      const androidClient: SyncHttpClient | undefined = window.omniAndroidBridge
+      const androidClient: SyncHttpClient | undefined = hasMobileNativeBridge()
         ? async (req) => {
             const r = await androidAsyncInvoke<{ ok?: boolean; status?: number; text?: string; error?: string }>(
               'httpRequestAsync',
@@ -1259,6 +1422,7 @@ function createLocalCoreBridge(): PlatformBridge {
                 body: req.body,
                 connectTimeoutMs: 12000,
                 useLocalProxy: state.status.connected,
+                proxyPort: state.settings.mixedPort || 7890,
               },
               18000,
             );
@@ -1274,7 +1438,7 @@ function createLocalCoreBridge(): PlatformBridge {
       return res;
     },
     syncPull: async () => {
-      const androidClient: SyncHttpClient | undefined = window.omniAndroidBridge
+      const androidClient: SyncHttpClient | undefined = hasMobileNativeBridge()
         ? async (req) => {
             const r = await androidAsyncInvoke<{ ok?: boolean; status?: number; text?: string; error?: string }>(
               'httpRequestAsync',
@@ -1284,6 +1448,7 @@ function createLocalCoreBridge(): PlatformBridge {
                 headers: req.headers || {},
                 connectTimeoutMs: 12000,
                 useLocalProxy: state.status.connected,
+                proxyPort: state.settings.mixedPort || 7890,
               },
               18000,
             );
@@ -1334,21 +1499,27 @@ function createLocalCoreBridge(): PlatformBridge {
           if (v.version) currentVersion = v.version;
           if (v.abi) arch = v.abi.includes('arm64') ? 'arm64' : 'x64';
         } catch { /* ignore */ }
+      } else if (isIos) {
+        try {
+          const v = await androidAsyncInvoke<{ version?: string }>('getAppVersionAsync', {}, 2000);
+          if (v.version) currentVersion = v.version;
+        } catch { /* ignore */ }
       }
 
       const apiUrl = `https://api.github.com/repos/${cfg.githubRepo.trim()}/releases/latest`;
       try {
         let body = '';
         let status = 0;
-        if (window.omniAndroidBridge) {
+        if (hasMobileNativeBridge()) {
           let res = await androidAsyncInvoke<{ ok: boolean; status?: number; body?: string; error?: string }>(
             'httpFetchAsync',
             {
               url: apiUrl,
-              userAgent: 'OmniVPN-Updater/1.0.2',
+              userAgent: 'OmniVPN-Updater/1.0.6',
               authToken: cfg.githubToken || '',
               connectTimeoutMs: 6000,
-              useLocalProxy: true,
+              useLocalProxy: state.status.connected,
+              proxyPort: state.settings.mixedPort || 7890,
             },
             10000,
           );
@@ -1357,7 +1528,7 @@ function createLocalCoreBridge(): PlatformBridge {
               'httpFetchAsync',
               {
                 url: apiUrl,
-                userAgent: 'OmniVPN-Updater/1.0.2',
+                userAgent: 'OmniVPN-Updater/1.0.6',
                 authToken: cfg.githubToken || '',
                 connectTimeoutMs: 6000,
                 useLocalProxy: false,
@@ -1419,6 +1590,10 @@ function createLocalCoreBridge(): PlatformBridge {
           ),
         ) as { ok: boolean; message?: string; error?: string };
         return { ok: res.ok, message: res.message || res.error || '已触发应用内下载安装' };
+      }
+      if (isIos) {
+        notifyNative('openExternalUrl', { url: info.downloadUrl });
+        return { ok: true, message: '已在 Safari 中打开新版 .ipa 下载页，请通过 Xcode、TestFlight 或签名工具安装' };
       }
       return { ok: false, message: '请在桌面端或 Android 客户端中使用应用内自动安装' };
     },

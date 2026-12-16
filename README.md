@@ -24,6 +24,7 @@ OmniVPN 把平时分散在多个工具里的能力整合到同一套代码库里
 | [3 分钟快速上手](./docs/QUICKSTART.md) | 下载安装、万能导入、自动测速与 8 平台解锁解读、Android 常驻通知栏与保活 |
 | [多端加密同步指南](./docs/MULTI_DEVICE_SYNC.md) | GitHub Gist（免费零成本）/ WebDAV（坚果云 / 群晖）/ 自建 Sync Server + 扫码配对 |
 | [自托管服务端与 Docker / OpenWrt](./docs/SELF_HOSTING.md) | 本机/VPS 一键部署多协议服务端、私有订阅分发、Docker Compose 与透明代理 |
+| [iOS 安装、签名与 TestFlight 指南](./docs/IOS_GUIDE.md) | 内置 `Libbox 1.14.9` 真内核、50MB 内存优化、Xcode 一键装机 / TestFlight / CI 自动签名 |
 | [架构与二次开发手册](./docs/ARCHITECTURE.md) | 统一节点 IR、多内核编排、临时测速内核、六端 `PlatformBridge` 与扩展协议教程 |
 | [常见问题排查 (FAQ)](./docs/FAQ.md) | 连上无法访问外网、Android 15 通知栏/保活、macOS 未签名提示、解锁结果含义 |
 
@@ -84,6 +85,7 @@ flowchart TB
 - **macOS**：`OmniVPN-*-mac-arm64.dmg`（Apple Silicon） / `OmniVPN-*-mac-x64.dmg`（Intel）；若首次打开提示「已损坏」，拖入应用程序后执行 `xattr -cr /Applications/OmniVPN.app`（或右键运行 DMG 内的 `Fix-macOS-Damaged.command`）即可
 - **Linux**：`OmniVPN-*-linux-x86_64.AppImage` / `OmniVPN-*-linux-amd64.deb`
 - **Android**：`OmniVPN-*-android-arm64.apk`（主流 64 位手机推荐，约 28MB） / `OmniVPN-*-android.apk`（全架构通用版）
+- **iOS**：`OmniVPN-*-ios-unsigned.ipa`（内置 `sing-box 1.14.9` Libbox 与离线规则集，支持 Xcode 真机装机 / TestFlight / TrollStore / 付费证书重签，详见 [iOS 安装指南](./docs/IOS_GUIDE.md)）
 - **服务端 / 软路由**：`omnivpn-linux-daemon-*.tar.gz`、`omnivpn-sync-server-*.tar.gz`
 
 ### 方式二：Docker Compose 一键部署 Linux 面板 + 加密同步服

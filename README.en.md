@@ -36,6 +36,7 @@ Download installers and APKs from [GitHub Releases](https://github.com/zhangzhim
 - **macOS**: `OmniVPN-*-mac-arm64.dmg` (Apple Silicon) / `OmniVPN-*-mac-x64.dmg` (Intel)
 - **Linux**: `OmniVPN-*-linux-x86_64.AppImage` / `OmniVPN-*-linux-amd64.deb`
 - **Android**: `OmniVPN-*-android-arm64.apk` (recommended for 64-bit phones, ~28 MB) / `OmniVPN-*-android.apk` (universal)
+- **iOS**: `OmniVPN-*-ios-unsigned.ipa` (bundled `sing-box 1.14.9` `Libbox.xcframework` + 50 MB memory protection; supports Xcode / TestFlight / TrollStore / paid cert re-signing — see [iOS Guide](./docs/IOS_GUIDE.md))
 - **Server / Router**: `omnivpn-linux-daemon-*.tar.gz`, `omnivpn-sync-server-*.tar.gz`
 
 > **macOS Gatekeeper notice**: Open-source builds are ad-hoc signed without a paid Apple Developer ID. If macOS shows `"OmniVPN" is damaged and can't be opened`, drag `OmniVPN.app` to `Applications` and either double-click `Fix-macOS-Damaged.command` inside the DMG or run:

@@ -33,8 +33,8 @@ function makePngChunk(type, data) {
   return Buffer.concat([len, typeBuf, data, crcBuf]);
 }
 
-/** 渲染指定尺寸的 OmniVPN 图标 PNG（圆角方形或纯圆形） */
-function renderIconPng(size, roundShape = false) {
+/** 渲染指定尺寸的 OmniVPN 图标 PNG（圆角方形、纯圆形或苹果要求的纯不透明方形） */
+function renderIconPng(size, roundShape = false, opaqueSquare = false) {
   const raw = Buffer.alloc((size * 4 + 1) * size);
   for (let y = 0; y < size; y++) {
     const rowStart = y * (size * 4 + 1);
@@ -45,15 +45,17 @@ function renderIconPng(size, roundShape = false) {
       const ny = ((y + 0.5) / size) * 2 - 1;
       const dist = Math.hypot(nx, ny);
 
-      // 裁切外轮廓
+      // 裁切外轮廓（iOS AppIcon 要求不透明 1024x1024，由系统自动裁圆角）
       let outside = false;
-      if (roundShape) {
-        outside = dist > 0.96;
-      } else {
-        const ax = Math.abs(nx);
-        const ay = Math.abs(ny);
-        const corner = Math.hypot(Math.max(0, ax - 0.68), Math.max(0, ay - 0.68));
-        outside = corner > 0.28;
+      if (!opaqueSquare) {
+        if (roundShape) {
+          outside = dist > 0.96;
+        } else {
+          const ax = Math.abs(nx);
+          const ay = Math.abs(ny);
+          const corner = Math.hypot(Math.max(0, ax - 0.68), Math.max(0, ay - 0.68));
+          outside = corner > 0.28;
+        }
       }
       if (outside) {
         raw[idx] = 0; raw[idx + 1] = 0; raw[idx + 2] = 0; raw[idx + 3] = 0;
@@ -154,9 +156,24 @@ for (const [folder, sz] of androidSizes) {
   writeOut(`apps/android/app/src/main/res/${folder}/ic_launcher_round.png`, renderIconPng(sz, true));
 }
 
-// 3. Web UI Favicon / iOS / HarmonyOS
+// 3. Web UI Favicon / iOS Asset Catalog (1024x1024 不透明) / HarmonyOS
 writeOut('packages/ui/public/favicon.png', renderIconPng(128, false));
 writeOut('apps/ios/OmniVPN/Resources/AppIcon.png', png512);
+writeOut('apps/ios/OmniVPN/Assets.xcassets/Contents.json', Buffer.from(JSON.stringify({
+  info: { author: 'xcode', version: 1 },
+}, null, 2) + '\n', 'utf8'));
+writeOut('apps/ios/OmniVPN/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png', renderIconPng(1024, false, true));
+writeOut('apps/ios/OmniVPN/Assets.xcassets/AppIcon.appiconset/Contents.json', Buffer.from(JSON.stringify({
+  images: [
+    {
+      filename: 'AppIcon-1024.png',
+      idiom: 'universal',
+      platform: 'ios',
+      size: '1024x1024',
+    },
+  ],
+  info: { author: 'xcode', version: 1 },
+}, null, 2) + '\n', 'utf8'));
 writeOut('apps/harmonyos/AppScope/resources/base/media/app_icon.png', renderIconPng(256, false));
 
-console.log('全平台高清图标已生成完成 (Desktop PNG/ICO, Android mipmap x5, Web Favicon, iOS, HarmonyOS)');
+console.log('全平台高清图标已生成完成 (Desktop PNG/ICO, Android mipmap x5, Web Favicon, iOS AppIcon 1024px, HarmonyOS)');

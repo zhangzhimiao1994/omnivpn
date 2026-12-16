@@ -8,6 +8,7 @@
 - **macOS**：Apple Silicon 选 `arm64.dmg`，Intel 选 `x64.dmg`。如首次打开提示「已损坏，无法打开」（开源未公证应用正常现象），拖入「应用程序」后在终端执行 `xattr -cr /Applications/OmniVPN.app`（或右键打开 DMG 内的 `Fix-macOS-Damaged.command`）即可运行。
 - **Linux**：下载 `.AppImage`（`chmod +x` 后运行）或 `.deb` 安装包。
 - **Android**：主流 64 位安卓手机推荐安装 `OmniVPN-*-android-arm64.apk`（约 28MB 精简版）；老旧 32 位设备或模拟器可选 `OmniVPN-*-android.apk`（全架构通用版），均免 Root。
+- **iOS**：Release 提供内置 `sing-box 1.14.9` `Libbox` 的 `OmniVPN-*-ios-unsigned.ipa`，支持 Mac + Xcode 5 分钟真机装机 / TestFlight / TrollStore / 付费证书重签，详见 [iOS 安装指南](./IOS_GUIDE.md)。
 
 ## 2. 导入节点或订阅
 
