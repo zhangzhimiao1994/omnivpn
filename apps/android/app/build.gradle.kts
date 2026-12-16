@@ -62,6 +62,10 @@ android {
     kotlinOptions {
         jvmTarget = "21"
     }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
@@ -73,4 +77,6 @@ dependencies {
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     // 放入 app/libs/ 的原生核心库（如 hev-socks5-tunnel.aar）自动接入
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

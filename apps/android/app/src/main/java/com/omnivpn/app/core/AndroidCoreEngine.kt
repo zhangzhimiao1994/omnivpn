@@ -367,7 +367,7 @@ object AndroidCoreEngine {
      * 3. 优先将官方 rule_set 指向随包内置的本地精确 .srs 文件，0ms 离线生效且无误判
      * 4. 规范 DNS 为独立缓存国内外分离 UDP DNS，避免国内 App 绕道海外解析
      */
-    private fun sanitizeAndroidSingBoxConfig(
+    internal fun sanitizeAndroidSingBoxConfig(
         rawConfig: String,
         mixedPort: Int,
         clashApiPortOverride: Int = 0,
@@ -480,7 +480,6 @@ object AndroidCoreEngine {
             val dnsFinal = if (route.optString("final", "PROXY") == "direct") "local-dns" else "remote-dns"
             val dns = JSONObject()
                 .put("strategy", "prefer_ipv4")
-                .put("independent_cache", true)
                 .put("servers", dnsServers)
                 .put("rules", dnsRules)
                 .put("final", dnsFinal)

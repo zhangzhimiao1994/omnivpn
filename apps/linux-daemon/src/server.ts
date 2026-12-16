@@ -206,6 +206,80 @@ const server = http.createServer(async (req, res) => {
     // 2. REST API 路由
     if (pathname === '/api/state' && method === 'GET') return sendJson(res, 200, state);
 
+    if (pathname === '/api/connect' && method === 'POST') {
+      const body = await readJsonBody<{ nodeId?: string; chainId?: string }>(req);
+      if (body.nodeId) {
+        state.status.activeNodeId = body.nodeId;
+        state.status.activeChainId = undefined;
+      }
+      if (body.chainId !== undefined) state.status.activeChainId = body.chainId || undefined;
+      const bundle = compileRuntimeBundle({
+        nodes: state.nodes,
+        activeNodeId: state.status.activeNodeId || state.nodes[0]?.id,
+        proxyGroups: state.proxyGroups,
+        chains: state.chains,
+        activeChainId: state.status.activeChainId,
+        rules: state.rules,
+        scenarios: state.scenarios,
+        settings: state.settings,
+        overrideScripts: state.overrideScripts || [],
+      });
+      fs.writeFileSync(path.join(DATA_DIR, `active-${bundle.primaryCore}.${bundle.configFormat}`), bundle.configContent, 'utf8');
+      state.status.connected = true;
+      state.status.activeCore = bundle.primaryCore;
+      state.status.lastError = undefined;
+      logs.push(`[${new Date().toLocaleTimeString()}] Linux Daemon 已编译并下发 ${bundle.primaryCore} 配置`);
+      persist();
+      return sendJson(res, 200, state.status);
+    }
+
+    if (pathname === '/api/disconnect' && method === 'POST') {
+      state.status.connected = false;
+      state.status.uptimeSec = 0;
+      logs.push(`[${new Date().toLocaleTimeString()}] Linux Daemon 已断开代理连接`);
+      persist();
+      return sendJson(res, 200, state.status);
+    }
+
+    if (pathname === '/api/select-node' && method === 'POST') {
+      const body = await readJsonBody<{ nodeId: string }>(req);
+      state.status.activeNodeId = body.nodeId;
+      state.status.activeChainId = undefined;
+      persist();
+      return sendJson(res, 200, state.status);
+    }
+
+    if (pathname === '/api/select-chain' && method === 'POST') {
+      const body = await readJsonBody<{ chainId: string | null }>(req);
+      state.status.activeChainId = body.chainId || undefined;
+      persist();
+      return sendJson(res, 200, state.status);
+    }
+
+    if (pathname === '/api/proxy-mode' && method === 'POST') {
+      const body = await readJsonBody<{ mode: AppStateSnapshot['settings']['proxyMode'] }>(req);
+      state.settings.proxyMode = body.mode;
+      state.status.proxyMode = body.mode;
+      persist();
+      return sendJson(res, 200, state.status);
+    }
+
+    if (pathname === '/api/system-proxy' && method === 'POST') {
+      const body = await readJsonBody<{ enabled: boolean }>(req);
+      state.settings.systemProxy = Boolean(body.enabled);
+      state.status.systemProxy = Boolean(body.enabled) && state.status.connected;
+      persist();
+      return sendJson(res, 200, state.status);
+    }
+
+    if (pathname === '/api/tun-mode' && method === 'POST') {
+      const body = await readJsonBody<{ enabled: boolean }>(req);
+      state.settings.tunMode = Boolean(body.enabled);
+      state.status.tunMode = Boolean(body.enabled);
+      persist();
+      return sendJson(res, 200, state.status);
+    }
+
     if (pathname === '/api/import-url' && method === 'POST') {
       const body = await readJsonBody<{ url: string; name?: string }>(req);
       const extracted = extractSubscriptionUrl(body.url || '');

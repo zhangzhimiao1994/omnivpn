@@ -187,7 +187,7 @@ struct WebBridgeView: UIViewRepresentable {
                 resolveAsync(reqId: reqId, data: ["ok": true, "text": UIPasteboard.general.string ?? ""])
 
             case "getAppVersionAsync":
-                let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.6"
+                let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.10"
                 resolveAsync(reqId: reqId, data: ["ok": true, "version": ver, "abi": "arm64"])
 
             case "openExternalUrl":
@@ -325,9 +325,10 @@ struct WebBridgeView: UIViewRepresentable {
             let useLocalProxy = (payload["useLocalProxy"] as? NSNumber)?.boolValue ?? TunnelManager.shared.isConnected
             let proxyPort = (payload["proxyPort"] as? NSNumber)?.intValue ?? 7890
 
+            let appVer = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.10"
             var req = URLRequest(url: url, timeoutInterval: max(2.0, timeoutMs / 1000.0))
             req.httpMethod = "GET"
-            req.setValue("OmniVPN-iOS/1.0.6", forHTTPHeaderField: "User-Agent")
+            req.setValue("OmniVPN-iOS/\(appVer)", forHTTPHeaderField: "User-Agent")
 
             let start = Date()
             let session = makeSession(useLocalProxy: useLocalProxy, proxyPort: proxyPort, timeoutSec: max(2.0, timeoutMs / 1000.0))
@@ -354,9 +355,10 @@ struct WebBridgeView: UIViewRepresentable {
             let useLocalProxy = (payload["useLocalProxy"] as? NSNumber)?.boolValue ?? false
             let proxyPort = (payload["proxyPort"] as? NSNumber)?.intValue ?? 7890
 
+            let appVer = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.10"
             var req = URLRequest(url: url, timeoutInterval: max(3.0, timeoutMs / 1000.0))
             req.httpMethod = "GET"
-            req.setValue("OmniVPN-iOS/1.0.6", forHTTPHeaderField: "User-Agent")
+            req.setValue("OmniVPN-iOS/\(appVer)", forHTTPHeaderField: "User-Agent")
 
             let start = Date()
             let session = makeSession(useLocalProxy: useLocalProxy, proxyPort: proxyPort, timeoutSec: max(3.0, timeoutMs / 1000.0))

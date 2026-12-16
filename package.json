@@ -33,6 +33,9 @@
   ],
   "scripts": {
     "test": "npm run test --workspace=@omnivpn/core",
+    "test:smoke": "node scripts/smoke-test.mjs",
+    "test:platforms": "node scripts/test-all-platforms.mjs",
+    "test:all": "npm run test && npm run test:smoke && npm run test:platforms",
     "build:core": "npm run build --workspace=@omnivpn/core",
     "build:ui": "npm run build --workspace=@omnivpn/ui",
     "build:desktop": "npm run build --workspace=@omnivpn/desktop",

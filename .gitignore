@@ -9,6 +9,7 @@ build/
 
 # 运行时数据与密钥
 data/
+.tmp-test/
 *.local
 .env
 .env.*

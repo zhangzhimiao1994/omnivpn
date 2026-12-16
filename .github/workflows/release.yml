@@ -60,6 +60,10 @@ jobs:
           Invoke-WebRequest -Uri "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-geolocation-!cn.srs" -OutFile "$rulesDest/geosite-geolocation-!cn.srs"
           Invoke-WebRequest -Uri "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs" -OutFile "$rulesDest/geosite-category-ads-all.srs"
           Get-ChildItem $rulesDest | Format-Table Name, Length
+      - name: Run Windows 6-platform & Electron gate tests
+        run: |
+          npm run build:desktop
+          node scripts/test-all-platforms.mjs
       - run: npm run pack:win --workspace=@omnivpn/desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
@@ -106,6 +110,9 @@ jobs:
           tar -xzf sb-arm64.tar.gz
           cp "sing-box-${SING_BOX_VER}-darwin-arm64/sing-box" apps/desktop/resources/cores/sing-box
           chmod +x apps/desktop/resources/cores/sing-box
+          npm run test
+          npm run build:desktop
+          OMNIVPN_SKIP_ELECTRON_SMOKE=1 node scripts/test-all-platforms.mjs
           npm run pack:mac:arm64 --workspace=@omnivpn/desktop
       - name: Pack macOS x64 with embedded sing-box
         env:
@@ -160,9 +167,14 @@ jobs:
           curl -fSL "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-geolocation-!cn.srs" -o apps/desktop/resources/cores/rules/geosite-geolocation-!cn.srs
           curl -fSL "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs" -o apps/desktop/resources/cores/rules/geosite-category-ads-all.srs
           ls -lh apps/desktop/resources/cores/rules/
-      - run: npm run pack:linux --workspace=@omnivpn/desktop
+      - run: npm run build:desktop
       - run: npm run build:linux
       - run: npm run build:sync
+      - name: Run Linux Daemon, Sync Server & 6-platform gate tests
+        run: |
+          node scripts/smoke-test.mjs
+          OMNIVPN_SKIP_ELECTRON_SMOKE=1 node scripts/test-all-platforms.mjs
+      - run: npm run pack:linux --workspace=@omnivpn/desktop
       - name: Pack server archives
         run: |
           TAG="${{ inputs.tag || github.ref_name }}"
@@ -239,6 +251,8 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KS_PATH"
           test -s "$KS_PATH"
           echo "ANDROID_KEYSTORE_PATH=${KS_PATH}" >> "$GITHUB_ENV"
+      - name: Run Android Kotlin JVM unit tests
+        run: gradle -p apps/android testDebugUnitTest --no-daemon
       - name: Build Android APK
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -306,6 +320,10 @@ jobs:
         with:
           path: apps/ios/Frameworks/Libbox.xcframework
           key: libbox-ios-v${{ env.SING_BOX_VER }}-go1.26-v1
+      - name: Run iOS Swift config sanitizer unit tests
+        run: |
+          swiftc apps/ios/PacketTunnel/IosConfigSanitizer.swift apps/ios/scripts/test-ios-config.swift -o /tmp/test-ios-config
+          /tmp/test-ios-config
       - name: Generate Xcode project & build iOS IPA
         env:
           IOS_CERT_P12_BASE64: ${{ secrets.IOS_CERT_P12_BASE64 }}
