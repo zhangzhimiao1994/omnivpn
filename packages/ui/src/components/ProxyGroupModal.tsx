@@ -25,7 +25,7 @@ export const ProxyGroupModal: React.FC<Props> = ({ nodes, onClose, onSave }) => 
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="glass-card bg-slate-900 w-full max-w-lg p-5 space-y-4 text-xs">
+      <div className="glass-card bg-slate-900 w-full max-w-lg max-h-[90vh] overflow-y-auto p-5 space-y-4 text-xs">
         <div className="flex items-center justify-between">
           <h3 className="font-bold text-sm flex items-center gap-2">
             <Layers className="w-4 h-4 text-cyan-400" />

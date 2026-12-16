@@ -334,23 +334,23 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className={`min-h-screen flex flex-col md:flex-row ${state.settings.theme === 'light' ? 'bg-slate-100 text-slate-900' : 'bg-slate-950 text-slate-100'}`}>
+    <div className={`min-h-screen md:h-screen md:overflow-hidden flex flex-col md:flex-row ${state.settings.theme === 'light' ? 'bg-slate-100 text-slate-900' : 'bg-slate-950 text-slate-100'}`}>
       {/* 桌面端左侧导航栏 */}
-      <aside className={`hidden md:flex md:flex-col w-60 shrink-0 border-r p-4 justify-between ${state.settings.theme === 'light' ? 'bg-white border-slate-200' : 'bg-slate-950/90 border-slate-800/80'}`}>
+      <aside className={`hidden md:flex md:flex-col w-64 shrink-0 overflow-y-auto border-r p-4 justify-between ${state.settings.theme === 'light' ? 'bg-white border-slate-200' : 'bg-slate-950/90 border-slate-800/80'}`}>
         <div className="space-y-6">
-          <div className="flex items-center justify-between px-2">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-400 to-emerald-400 flex items-center justify-center text-slate-950 font-black shadow-lg shadow-cyan-500/20">
+          <div className="flex items-center justify-between gap-2 px-1.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 shrink-0 rounded-xl bg-gradient-to-br from-cyan-400 to-emerald-400 flex items-center justify-center text-slate-950 font-black shadow-lg shadow-cyan-500/20">
                 <ShieldCheck className="w-5 h-5" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="font-bold text-sm tracking-wide">OmniVPN</div>
-                <div className="text-[10px] text-slate-400">多内核 · 自托管 · 多端同步</div>
+                <div className="text-[10px] text-slate-400 whitespace-nowrap">多内核 · 自托管 · 多端同步</div>
               </div>
             </div>
             <button
               onClick={() => setShowNotifications(true)}
-              className="relative p-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300"
+              className="relative shrink-0 p-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300"
               title="通知中心"
             >
               <Bell className="w-4 h-4" />
@@ -425,7 +425,8 @@ export const App: React.FC = () => {
       </header>
 
       {/* 主内容区 */}
-      <main className="flex-1 p-4 md:p-7 pb-24 md:pb-8 overflow-y-auto max-w-7xl mx-auto w-full">
+      <main className="flex-1 min-w-0 p-4 md:p-7 pb-24 md:pb-8 overflow-y-auto overflow-x-hidden">
+        <div className="max-w-7xl mx-auto w-full">
         {updateInfo?.hasUpdate && tab !== 'settings' && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 bg-cyan-500/15 border border-cyan-500/40 rounded-xl px-4 py-2.5 text-xs">
             <span className="text-cyan-200">
@@ -781,6 +782,7 @@ export const App: React.FC = () => {
             onNavigate={setTab}
           />
         )}
+        </div>
       </main>
 
       {/* 移动端底部“更多”功能抽屉 */}

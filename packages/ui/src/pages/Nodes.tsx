@@ -4,7 +4,7 @@
  * - 多功能「+ 添加配置项」菜单：扫描二维码 / 从剪贴板导入 / 从本地文件导入 / 添加策略组 / 添加链式代理 / 逐协议手动新建
  * - IP 隐私脱敏开关、单节点可视化编辑、分享、测速评分、Sub-Store 清洗与多格式导出
  */
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ClipboardPaste,
@@ -124,8 +124,35 @@ export const Nodes: React.FC<Props> = ({
   const [exportPreview, setExportPreview] = useState<string | null>(null);
   const [editorTarget, setEditorTarget] = useState<{ node?: UnifiedNode | null; protocol?: ProtocolType } | null>(null);
   const [showGroupModal, setShowGroupModal] = useState(false);
+  const [addMenuPos, setAddMenuPos] = useState({ left: 12, top: 80, width: 272, maxHeight: 460 });
+  const addBtnRef = useRef<HTMLButtonElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const qrInputRef = useRef<HTMLInputElement | null>(null);
+
+  const computeAddMenuPos = () => {
+    const rect = addBtnRef.current?.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const width = Math.min(272, vw - 24);
+    if (!rect) return { left: 12, top: 80, width, maxHeight: Math.min(480, vh - 96) };
+    const left = Math.max(12, Math.min(rect.left, vw - width - 12));
+    const spaceBelow = vh - rect.bottom - 16;
+    const top = spaceBelow >= 240 ? rect.bottom + 8 : Math.max(12, vh - Math.min(460, vh - 24) - 12);
+    const maxHeight = Math.max(200, Math.min(520, vh - top - 16));
+    return { left, top, width, maxHeight };
+  };
+
+  useEffect(() => {
+    if (!showAddMenu) return;
+    const updatePos = () => setAddMenuPos(computeAddMenuPos());
+    updatePos();
+    window.addEventListener('resize', updatePos);
+    window.addEventListener('scroll', updatePos, true);
+    return () => {
+      window.removeEventListener('resize', updatePos);
+      window.removeEventListener('scroll', updatePos, true);
+    };
+  }, [showAddMenu]);
 
   // 分组列表与各组计数
   const groups = useMemo(() => {
@@ -271,7 +298,11 @@ export const Nodes: React.FC<Props> = ({
         <div className="flex flex-wrap items-center gap-2 relative">
           <div className="relative">
             <button
-              onClick={() => setShowAddMenu((v) => !v)}
+              ref={addBtnRef}
+              onClick={() => {
+                if (!showAddMenu) setAddMenuPos(computeAddMenuPos());
+                setShowAddMenu((v) => !v);
+              }}
               className="flex items-center gap-1.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs px-4 py-2 rounded-xl transition"
             >
               <Plus className="w-4 h-4" />
@@ -284,7 +315,15 @@ export const Nodes: React.FC<Props> = ({
                   className="fixed inset-0 z-40"
                   onClick={() => setShowAddMenu(false)}
                 />
-                <div className="absolute left-0 md:left-auto md:right-0 mt-2 w-64 max-w-[calc(100vw-2rem)] max-h-[68vh] overflow-y-auto z-50 glass-card bg-slate-900 border border-slate-700 py-1.5 shadow-2xl text-xs">
+                <div
+                  style={{
+                    left: addMenuPos.left,
+                    top: addMenuPos.top,
+                    width: addMenuPos.width,
+                    maxHeight: addMenuPos.maxHeight,
+                  }}
+                  className="fixed z-50 overflow-y-auto glass-card bg-slate-900 border border-slate-700 py-1.5 shadow-2xl text-xs"
+                >
                 <button
                   onClick={() => {
                     setShowAddMenu(false);
@@ -586,7 +625,7 @@ export const Nodes: React.FC<Props> = ({
                   </span>
                 </div>
 
-                <div className="mt-3 flex items-center justify-between gap-2">
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap gap-1">
                     {(node.tags || [])
                       .filter((t) => t !== 'AI可用' && t !== '流媒体')
@@ -779,7 +818,7 @@ export const Nodes: React.FC<Props> = ({
       {/* 万能导入弹窗 */}
       {showImport && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="glass-card w-full max-w-xl p-6 space-y-4 bg-slate-900">
+          <div className="glass-card w-full max-w-xl max-h-[90vh] overflow-y-auto p-6 space-y-4 bg-slate-900">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-base">万能零门槛导入</h3>
               <button onClick={() => setShowImport(false)} className="text-xs text-slate-400">关闭</button>
@@ -823,7 +862,7 @@ export const Nodes: React.FC<Props> = ({
       {/* 导出预览弹窗 */}
       {exportPreview !== null && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="glass-card w-full max-w-2xl p-6 space-y-3 bg-slate-900">
+          <div className="glass-card w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-3 bg-slate-900">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-sm">Sub-Store 转换导出预览</h3>
               <button onClick={() => setExportPreview(null)} className="text-xs text-slate-400">关闭</button>

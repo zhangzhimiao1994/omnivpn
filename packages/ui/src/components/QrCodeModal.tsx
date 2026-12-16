@@ -34,7 +34,7 @@ export const QrCodeModal: React.FC<Props> = ({ title, subtitle, value, onClose }
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="glass-card w-full max-w-md p-6 bg-slate-900 space-y-4">
+      <div className="glass-card w-full max-w-md max-h-[90vh] overflow-y-auto p-6 bg-slate-900 space-y-4">
         <div className="flex items-start justify-between gap-2">
           <div>
             <h3 className="font-bold text-sm flex items-center gap-2">

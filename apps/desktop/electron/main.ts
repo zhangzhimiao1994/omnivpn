@@ -966,6 +966,7 @@ function createWindow(): void {
     minWidth: 920,
     minHeight: 640,
     show: false,
+    autoHideMenuBar: true,
     backgroundColor: '#020617',
     icon: fs.existsSync(iconFile) ? iconFile : undefined,
     title: 'OmniVPN',
