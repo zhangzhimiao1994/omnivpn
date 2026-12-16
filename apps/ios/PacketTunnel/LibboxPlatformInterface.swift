@@ -178,7 +178,7 @@ final class LibboxPlatformBridge: NSObject, LibboxPlatformInterfaceProtocol, Lib
         _ = sem.wait(timeout: .now() + 2.0)
     }
 
-    private func notifyDefaultInterface(_ listener: LibboxInterfaceUpdateListenerProtocol, path: NWPath) {
+    private func notifyDefaultInterface(_ listener: LibboxInterfaceUpdateListenerProtocol, path: Network.NWPath) {
         guard path.status != .unsatisfied, let iface = path.availableInterfaces.first else {
             listener.updateDefaultInterface("", interfaceIndex: -1, isExpensive: false, isConstrained: false)
             return
