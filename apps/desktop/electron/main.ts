@@ -2,9 +2,11 @@
  * OmniVPN 桌面端 Electron 主进程
  * 整合多内核管理、本机自托管 VPN 服务端、系统代理、托盘、真测速、无感故障切换、SSH 部署与六端云同步
  */
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BrowserWindow, Menu, app, ipcMain, shell } from 'electron';
+import { promisify } from 'node:util';
+import { BrowserWindow, Menu, app, dialog, ipcMain, shell } from 'electron';
 import {
   EXTERNAL_TEST_TARGETS,
   FailoverManager,
@@ -65,10 +67,16 @@ import {
   downloadAndInstallDesktopUpdate,
 } from './updater.js';
 
+const execFileAsync = promisify(execFile);
+const isSmokeTest = process.env.OMNIVPN_SMOKE_TEST === '1';
+const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
+
 const appRoot = app.getAppPath();
-const dataDir = app.isPackaged
-  ? app.getPath('userData')
-  : path.resolve(appRoot, '../../data');
+const dataDir = process.env.OMNIVPN_DATA_DIR
+  ? path.resolve(process.env.OMNIVPN_DATA_DIR)
+  : app.isPackaged
+    ? app.getPath('userData')
+    : path.resolve(appRoot, '../../data');
 const bundledCoresDir = app.isPackaged
   ? path.join(process.resourcesPath, 'cores')
   : path.resolve(appRoot, 'resources', 'cores');
@@ -144,10 +152,101 @@ function broadcastStatus(): void {
   mainWindow?.webContents.send('omni:status', getSnapshot().status);
 }
 
+let cachedWinAdmin: boolean | null = null;
+
+/** 检测当前进程在 Windows 下是否具备管理员权限（结果按进程生命周期缓存） */
+async function isWindowsAdmin(): Promise<boolean> {
+  if (process.platform !== 'win32') return true;
+  if (cachedWinAdmin !== null) return cachedWinAdmin;
+  try {
+    await execFileAsync('net', ['session'], { timeout: 3000 });
+    cachedWinAdmin = true;
+  } catch {
+    cachedWinAdmin = false;
+  }
+  return cachedWinAdmin;
+}
+
+/** Windows 下以管理员身份重启当前应用并自动开启 TUN 连接 */
+async function relaunchAsWindowsAdmin(): Promise<boolean> {
+  if (process.platform !== 'win32') return false;
+  const escPs = (v: string) => `'${v.replace(/'/g, "''")}'`;
+  const launchArgs = app.isPackaged
+    ? ['--auto-connect-tun']
+    : [...process.argv.slice(1).filter((a) => a !== '--auto-connect-tun'), '--auto-connect-tun'];
+  const argListExpr = launchArgs.map(escPs).join(', ');
+  const psCmd = `Start-Process -FilePath ${escPs(process.execPath)} -ArgumentList @(${argListExpr}) -Verb RunAs`;
+
+  app.releaseSingleInstanceLock();
+  try {
+    await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psCmd], { timeout: 60000 });
+    coreManager.appendLog('[提示] 已触发管理员 UAC 提权，当前进程即将退出并由管理员实例接管 TUN 连接');
+    isQuitting = true;
+    await coreManager.stopClient().catch(() => {});
+    if (runtimeStatus.systemProxy) {
+      await setSystemProxy(false, store.get().settings.mixedPort).catch(() => {});
+      runtimeStatus.systemProxy = false;
+    }
+    app.exit(0);
+    return true;
+  } catch {
+    // 用户取消 UAC 或提权失败，重新获取单实例锁
+    app.requestSingleInstanceLock();
+    return false;
+  }
+}
+
+/** Windows TUN 模式启动前置权限核查：无管理员权限时友好弹窗引导提权或一键回退系统代理 */
+async function ensureWindowsTunPermission(): Promise<'proceed' | 'fallback_sysproxy' | 'relaunching' | 'cancelled'> {
+  if (process.platform !== 'win32' || !store.get().settings.tunMode) return 'proceed';
+  if (await isWindowsAdmin()) return 'proceed';
+  if (!mainWindow || mainWindow.isDestroyed()) return 'fallback_sysproxy';
+
+  const res = await dialog.showMessageBox(mainWindow, {
+    type: 'question',
+    title: '需要管理员权限以开启 TUN 虚拟网卡',
+    message: 'Windows 开启 TUN 虚拟网卡模式需要管理员权限',
+    detail:
+      '选择「以管理员身份重启并开启 TUN」将弹出系统 UAC 授权提示，授权后自动重启并立即开启 TUN 连接；\n如果只想代理浏览器与常用软件，选择「改用系统代理连接」无需管理员权限即可直接上网。',
+    buttons: ['以管理员身份重启并开启 TUN', '改用系统代理连接（无需管理员）', '取消'],
+    defaultId: 0,
+    cancelId: 2,
+    noLink: true,
+  });
+
+  if (res.response === 0) {
+    const ok = await relaunchAsWindowsAdmin();
+    return ok ? 'relaunching' : 'fallback_sysproxy';
+  }
+  if (res.response === 1) {
+    return 'fallback_sysproxy';
+  }
+  return 'cancelled';
+}
+
 async function doConnect(params?: { nodeId?: string; chainId?: string }): Promise<RuntimeStatus> {
-  const d = store.get();
   if (params?.nodeId) store.save({ activeNodeId: params.nodeId, activeChainId: undefined });
   if (params?.chainId !== undefined) store.save({ activeChainId: params.chainId || undefined });
+
+  const preCheck = await ensureWindowsTunPermission();
+  if (preCheck === 'relaunching') {
+    return getSnapshot().status;
+  }
+  if (preCheck === 'cancelled') {
+    const cur = store.get();
+    store.save({ settings: { ...cur.settings, tunMode: false } });
+    runtimeStatus.tunMode = false;
+    runtimeStatus.connecting = false;
+    runtimeStatus.lastError = undefined;
+    broadcastStatus();
+    return getSnapshot().status;
+  }
+  if (preCheck === 'fallback_sysproxy') {
+    const cur = store.get();
+    coreManager.appendLog('[提示] Windows TUN 模式未获管理员权限，已自动切换为「系统代理」模式连接');
+    store.save({ settings: { ...cur.settings, tunMode: false, systemProxy: true } });
+    runtimeStatus.tunMode = false;
+  }
 
   const latest = store.get();
   const activeNode = latest.nodes.find((n) => n.id === (latest.activeNodeId || latest.nodes[0]?.id));
@@ -184,7 +283,7 @@ async function doConnect(params?: { nodeId?: string; chainId?: string }): Promis
   runtimeStatus.connecting = false;
   runtimeStatus.activeCore = bundle.primaryCore;
   runtimeStatus.connected = started.ok;
-  runtimeStatus.lastError = started.error;
+  runtimeStatus.lastError = started.error ? stripAnsi(started.error) : undefined;
 
   if (started.ok) {
     loadedMainNodeIds = new Set(latest.nodes.map((n) => n.id));
@@ -200,6 +299,12 @@ async function doConnect(params?: { nodeId?: string; chainId?: string }): Promis
     } else if (!latest.settings.tunMode) {
       coreManager.appendLog('[提示] 内核已运行，但「系统代理」与「TUN」均未开启，浏览器流量不会走代理；请在总览页打开系统代理开关。');
     }
+  } else if (runtimeStatus.systemProxy) {
+    // 启动失败时必须同步清理可能残留的系统代理，防止用户正常网页打不开
+    try {
+      await setSystemProxy(false, latest.settings.mixedPort);
+    } catch { /* ignore */ }
+    runtimeStatus.systemProxy = false;
   }
   broadcastStatus();
   return getSnapshot().status;
@@ -258,11 +363,15 @@ function registerIpc(): void {
   ipcMain.handle('omni:toggleSystemProxy', async (_e, enabled: boolean) => {
     const d = store.get();
     store.save({ settings: { ...d.settings, systemProxy: enabled } });
-    try {
-      await setSystemProxy(enabled, d.settings.mixedPort);
-      runtimeStatus.systemProxy = enabled;
-    } catch (err) {
-      coreManager.appendLog(`WARN: 切换系统代理失败：${err instanceof Error ? err.message : String(err)}`);
+    if (runtimeStatus.connected || !enabled) {
+      try {
+        await setSystemProxy(enabled, d.settings.mixedPort);
+        runtimeStatus.systemProxy = enabled && runtimeStatus.connected;
+      } catch (err) {
+        coreManager.appendLog(`WARN: 切换系统代理失败：${err instanceof Error ? err.message : String(err)}`);
+      }
+    } else {
+      runtimeStatus.systemProxy = false;
     }
     broadcastStatus();
     return getSnapshot().status;
@@ -1001,7 +1110,7 @@ function createWindow(): void {
     }
   });
   mainWindow.once('ready-to-show', () => {
-    if (!store.get().settings.silentStart) {
+    if (!isSmokeTest && !store.get().settings.silentStart) {
       mainWindow?.show();
     }
   });
@@ -1021,7 +1130,7 @@ function createWindow(): void {
   });
 }
 
-const gotSingleInstanceLock = app.requestSingleInstanceLock();
+const gotSingleInstanceLock = isSmokeTest ? true : app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
@@ -1034,18 +1143,65 @@ if (!gotSingleInstanceLock) {
   });
 
 app.whenReady().then(() => {
-  applyAutoStart(store.get().settings);
+  if (!isSmokeTest) {
+    applyAutoStart(store.get().settings);
+  }
   registerIpc();
   createWindow();
+
+  if (isSmokeTest && mainWindow) {
+    const rendererErrors: string[] = [];
+    mainWindow.webContents.on('console-message', (_e, level, msg) => {
+      if (level >= 3) rendererErrors.push(msg);
+    });
+    mainWindow.webContents.once('did-finish-load', async () => {
+      try {
+        await new Promise((r) => setTimeout(r, 600));
+        const res = await mainWindow!.webContents.executeJavaScript(`
+          (async () => {
+            const hasBridge = Boolean(window.omniBridge);
+            const state = hasBridge ? await window.omniBridge.getState() : null;
+            const cores = hasBridge ? await window.omniBridge.listCores() : [];
+            const singBox = cores.find((c) => c.core === 'sing-box');
+            return {
+              hasOmniBridge: hasBridge,
+              platform: state?.status?.platform || null,
+              singBoxInstalled: Boolean(singBox?.installed),
+              singBoxPath: singBox?.binaryPath || null,
+              title: document.title,
+              rootTextLen: (document.body?.innerText || '').trim().length,
+            };
+          })()
+        `);
+        const isAdmin = await isWindowsAdmin();
+        console.log('SMOKE_OK ' + JSON.stringify({ ...res, isWindowsAdmin: isAdmin, rendererErrors }));
+        app.exit(res.hasOmniBridge && res.rootTextLen > 20 && rendererErrors.length === 0 ? 0 : 2);
+      } catch (err) {
+        console.error('SMOKE_FAIL', err);
+        app.exit(3);
+      }
+    });
+    return;
+  }
 
   coreManager.onLog((line) => mainWindow?.webContents.send('omni:log', line));
   coreManager.onClientExit((code, lastErr) => {
     if (runtimeStatus.connected) {
       runtimeStatus.connected = false;
-      runtimeStatus.lastError = lastErr || `代理内核意外退出 (code=${code ?? 'null'})`;
+      runtimeStatus.lastError = stripAnsi(lastErr || `代理内核意外退出 (code=${code ?? 'null'})`);
+      if (runtimeStatus.systemProxy) {
+        setSystemProxy(false, store.get().settings.mixedPort).catch(() => {});
+        runtimeStatus.systemProxy = false;
+      }
       broadcastStatus();
     }
   });
+
+  if (process.argv.includes('--auto-connect-tun')) {
+    setTimeout(() => {
+      doConnect().catch(() => {});
+    }, 500);
+  }
 
   // 1 秒实时流量轮询 + 定时无感故障切换循环
   setInterval(async () => {
@@ -1106,9 +1262,15 @@ app.whenReady().then(() => {
       else broadcastStatus();
     },
     onToggleSystemProxy: async () => {
-      const next = !runtimeStatus.systemProxy;
-      await setSystemProxy(next, store.get().settings.mixedPort);
-      runtimeStatus.systemProxy = next;
+      const d = store.get();
+      const next = !(runtimeStatus.connected ? runtimeStatus.systemProxy : d.settings.systemProxy);
+      store.save({ settings: { ...d.settings, systemProxy: next } });
+      if (runtimeStatus.connected || !next) {
+        await setSystemProxy(next, d.settings.mixedPort).catch(() => {});
+        runtimeStatus.systemProxy = next && runtimeStatus.connected;
+      } else {
+        runtimeStatus.systemProxy = false;
+      }
       broadcastStatus();
     },
     onQuit: async () => {

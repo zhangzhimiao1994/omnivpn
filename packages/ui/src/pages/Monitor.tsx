@@ -212,20 +212,23 @@ export const Monitor: React.FC<Props> = ({
           {visibleLogs.length === 0 ? (
             <div className="text-slate-500">等待内核输出日志...（连接节点或执行外网测速后将实时显示）</div>
           ) : (
-            visibleLogs.map((line, i) => (
-              <div
-                key={i}
-                className={
-                  /error|fail|fatal|panic|超时|失败/i.test(line)
-                    ? 'text-rose-400'
-                    : /warn|提示/i.test(line)
-                      ? 'text-amber-300'
-                      : 'text-slate-300'
-                }
-              >
-                {line}
-              </div>
-            ))
+            visibleLogs.map((rawLine, i) => {
+              const line = rawLine.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
+              return (
+                <div
+                  key={i}
+                  className={
+                    /error|fail|fatal|panic|超时|失败/i.test(line)
+                      ? 'text-rose-400'
+                      : /warn|提示/i.test(line)
+                        ? 'text-amber-300'
+                        : 'text-slate-300'
+                  }
+                >
+                  {line}
+                </div>
+              );
+            })
           )}
         </div>
       </div>

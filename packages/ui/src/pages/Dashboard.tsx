@@ -156,8 +156,8 @@ export const Dashboard: React.FC<Props> = ({
                   : '尚未导入节点，点击下方或前往「节点与订阅」粘贴任意格式链接'}
             </p>
             {status.lastError && (
-              <div className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2 mt-2">
-                {status.lastError}
+              <div className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2 mt-2 break-words">
+                {status.lastError.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '')}
               </div>
             )}
           </div>
@@ -207,7 +207,7 @@ export const Dashboard: React.FC<Props> = ({
                 <label className="flex items-center gap-2 text-xs cursor-pointer bg-slate-950/60 px-3 py-2 rounded-xl border border-slate-800">
                   <input
                     type="checkbox"
-                    checked={status.systemProxy}
+                    checked={status.connected ? status.systemProxy : settings.systemProxy}
                     onChange={(e) => onToggleSystemProxy(e.target.checked)}
                     className="accent-cyan-400"
                   />

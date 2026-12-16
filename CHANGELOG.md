@@ -2,6 +2,13 @@
 
 版本号遵循 [Semantic Versioning](https://semver.org/)。
 
+## [v1.0.10] - 2026-12-16
+
+### Windows TUN 提权引导、内核真就绪校验与死代理根治
+- **修复 Windows 开启 TUN 虚拟网卡报 `configure tun interface: Access is denied.`**：连接或勾选 TUN 前自动检测管理员权限（`net session`），若当前非管理员则弹出原生中文引导框，支持「以管理员身份重启并自动开启 TUN」（UAC 授权后零二次点击自动连上）或一键「改用系统代理连接（无需管理员）」，点取消时不中断原有连接。
+- **修复内核启动仅盲等 400ms 导致误报已连接及残留死系统代理**：`startClient()` 改为轮询 Clash API `/version` 真就绪检测（最长 2.5s）；启动失败或内核意外退出时自动清除 Windows 系统代理注册表，且未连接状态下勾选「系统代理」仅保存偏好不再提前污染系统代理。
+- **清除错误横幅与日志中的 ANSI 乱码（`▯[31mFATAL▯[0m`）**：在内核 stderr/stdout 捕获层与总览/监控页双端过滤 ANSI 颜色转义序列，并将 Windows Wintun 权限错误转换为清晰中文提示。
+
 ## [v1.0.9] - 2026-12-16
 
 ### Windows 桌面端深度体检与全界面体验完善

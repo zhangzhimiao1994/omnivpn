@@ -22,6 +22,7 @@ const execFileAsync = promisify(execFile);
 
 const isWin = process.platform === 'win32';
 const exe = (name: string) => (isWin ? `${name}.exe` : name);
+const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
 
 const CORE_SPECS: Array<{
   core: CoreType;
@@ -213,7 +214,7 @@ export class CoreProcessManager {
   }
 
   appendLog(line: string): void {
-    const clean = line.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
+    const clean = stripAnsi(line);
     const formatted = `[${new Date().toLocaleTimeString()}] ${clean}`;
     this.logs.push(formatted);
     if (this.logs.length > 500) this.logs.shift();
@@ -461,10 +462,56 @@ export class CoreProcessManager {
     this.wireLogs(bundle.primaryCore, proc, true);
     this.clientProc = proc;
 
-    // 等待 400ms 校验内核进程是否存活，防止启动即崩溃还误报“已连接”
-    await new Promise((r) => setTimeout(r, 400));
+    // 轮询校验内核真正就绪，避免 Wintun 等初始化滞后失败仍误报“已连接”
+    let clashApiPort: number | null = null;
+    if (bundle.primaryCore === 'sing-box' && bundle.configFormat === 'json') {
+      try {
+        const parsedCfg = JSON.parse(finalConfigContent) as {
+          experimental?: { clash_api?: { external_controller?: string } };
+        };
+        const ctrl = parsedCfg.experimental?.clash_api?.external_controller;
+        if (typeof ctrl === 'string') {
+          const m = ctrl.match(/:(\d+)$/);
+          if (m) clashApiPort = Number(m[1]);
+        }
+      } catch { /* ignore */ }
+    }
+
+    const formatExitError = (): string => {
+      const raw = stripAnsi(this.lastClientErrLine).trim();
+      if (process.platform === 'win32' && /access is denied|configure tun|wintun/i.test(raw)) {
+        return 'Windows 开启 TUN 虚拟网卡需要管理员权限（请点击重试并允许管理员提权，或关闭 TUN 改用「系统代理」模式）。';
+      }
+      return raw || `内核 ${bundle.primaryCore} 启动后立即退出 (code=${proc.exitCode})`;
+    };
+
+    if (clashApiPort && clashApiPort > 0) {
+      const deadline = Date.now() + 2500;
+      let apiReady = false;
+      while (Date.now() < deadline) {
+        if (proc.exitCode !== null || proc.killed) break;
+        try {
+          const r = await fetch(`http://127.0.0.1:${clashApiPort}/version`, { signal: AbortSignal.timeout(300) });
+          if (r.ok) {
+            apiReady = true;
+            break;
+          }
+        } catch { /* 等待启动 */ }
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      if (apiReady && proc.exitCode === null && !proc.killed) {
+        await new Promise((r) => setTimeout(r, 120));
+      }
+    } else {
+      const deadline = Date.now() + 800;
+      while (Date.now() < deadline) {
+        if (proc.exitCode !== null || proc.killed) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+
     if (proc.exitCode !== null || proc.killed) {
-      const errMsg = this.lastClientErrLine || `内核 ${bundle.primaryCore} 启动后立即退出 (code=${proc.exitCode})`;
+      const errMsg = formatExitError();
       this.appendLog(`ERROR: ${errMsg}`);
       this.clientProc = null;
       return { ok: false, error: errMsg };
@@ -594,7 +641,7 @@ export class CoreProcessManager {
   private wireLogs(tag: string, proc: ChildProcess, isClient = false): void {
     proc.stdout?.on('data', (d: Buffer) => {
       for (const line of d.toString('utf8').split(/\r?\n/)) {
-        const trimmed = line.trim();
+        const trimmed = stripAnsi(line).trim();
         if (!trimmed) continue;
         this.appendLog(`[${tag}] ${trimmed}`);
         if (isClient && /fatal|error/i.test(trimmed)) {
@@ -604,7 +651,7 @@ export class CoreProcessManager {
     });
     proc.stderr?.on('data', (d: Buffer) => {
       for (const line of d.toString('utf8').split(/\r?\n/)) {
-        const trimmed = line.trim();
+        const trimmed = stripAnsi(line).trim();
         if (!trimmed) continue;
         this.appendLog(`[${tag}] ${trimmed}`);
         if (isClient) {
@@ -621,7 +668,7 @@ export class CoreProcessManager {
       this.appendLog(`[${tag}] 进程已退出 (code=${code ?? 'null'})`);
       if (isClient && this.clientProc === proc) {
         this.clientProc = null;
-        for (const cb of this.exitListeners) cb(code, this.lastClientErrLine);
+        for (const cb of this.exitListeners) cb(code, stripAnsi(this.lastClientErrLine));
       }
     });
   }
