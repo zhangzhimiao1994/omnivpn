@@ -13,13 +13,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { compileRuntimeBundle, createDefaultSettings } from '../packages/core/dist/index.js';
+import { compileRuntimeBundle, createDefaultSettings, getCoreEditionInfo } from '../packages/core/dist/index.js';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const tmpDir = path.join(rootDir, '.tmp-test');
 const isWin = process.platform === 'win32';
+const isPro = getCoreEditionInfo().edition === 'pro';
 const hasAnsi = (s) => /\x1b\[[0-9;]*[a-zA-Z]/.test(s);
 
 function readUtf8(relPath) {
@@ -298,8 +299,12 @@ async function verifySixPlatformSingBoxConfigs(singBoxBin) {
     // 关键回归防线：macOS / iOS TUN 绝不允许包含硬编码 interface_name，且默认不启用 cache_file
     if (item.label === 'macos-tun' || item.label === 'ios-sanitized') {
       const tunIb = (parsed.inbounds || []).find((i) => i.type === 'tun');
-      assert.ok(tunIb, `${item.label} 必须包含 tun 入站`);
-      assert.equal(tunIb.interface_name, undefined, `${item.label} 不应包含 interface_name（会导致 macOS/iOS 报错 bad tun name）`);
+      if (isPro || item.label === 'ios-sanitized') {
+        assert.ok(tunIb, `${item.label} 必须包含 tun 入站`);
+      }
+      if (tunIb) {
+        assert.equal(tunIb.interface_name, undefined, `${item.label} 不应包含 interface_name（会导致 macOS/iOS 报错 bad tun name）`);
+      }
       assert.equal(parsed.experimental?.cache_file, undefined, `${item.label} 默认不应启用 cache_file`);
     }
     assert.equal(parsed.dns?.independent_cache, undefined, `${item.label} 不应包含已废弃的 dns.independent_cache`);
@@ -404,8 +409,8 @@ async function verifyDesktopStoreAndCore(singBoxBin) {
   await new Promise((r) => setTimeout(r, 250));
   assert.equal(mgr.isClientRunning(), false, 'stopClient() 后 sing-box 进程未退出');
 
-  // B: 非管理员 Windows 下 TUN 必须准确返回失败且无 ANSI 乱码
-  if (isWin) {
+  // B: 非管理员 Windows 下（Pro 含 TUN 入站时）TUN 必须准确返回失败且无 ANSI 乱码
+  if (isWin && isPro) {
     let isAdmin = false;
     try {
       await execFileAsync('net', ['session'], { timeout: 3000 });
