@@ -290,8 +290,9 @@ jobs:
       - run: npm run build:ui
       - run: npm run sync:platforms
       - run: node scripts/gen-icon.mjs
-      - name: Cache iOS Libbox.xcframework
-        uses: actions/cache@v4
+      - name: Restore iOS Libbox.xcframework cache
+        id: libbox-cache
+        uses: actions/cache/restore@v4
         with:
           path: apps/ios/Frameworks/Libbox.xcframework
           key: libbox-ios-v${{ env.SING_BOX_VER }}-go1.26-v1
@@ -299,11 +300,12 @@ jobs:
         run: |
           chmod +x apps/ios/scripts/fetch-libbox.sh
           SING_BOX_VER="${SING_BOX_VER}" bash apps/ios/scripts/fetch-libbox.sh --skip-xcodegen
-          OBJC_H=$(find apps/ios/Frameworks/Libbox.xcframework -name "Libbox.objc.h" | head -n 1 || true)
-          if [ -n "$OBJC_H" ]; then
-            echo "=== Libbox.objc.h protocols ==="
-            grep -E "^@protocol Libbox(PlatformInterface|CommandServerHandler)|^- \(" "$OBJC_H" | head -n 120 || true
-          fi
+      - name: Save iOS Libbox.xcframework cache
+        if: steps.libbox-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: apps/ios/Frameworks/Libbox.xcframework
+          key: libbox-ios-v${{ env.SING_BOX_VER }}-go1.26-v1
       - name: Generate Xcode project & build iOS IPA
         env:
           IOS_CERT_P12_BASE64: ${{ secrets.IOS_CERT_P12_BASE64 }}
@@ -368,22 +370,17 @@ jobs:
               DEVELOPMENT_TEAM="${IOS_TEAM_ID}" \
               archive
 
-            cat > "${RUNNER_TEMP}/ExportOptions.plist" <<PLIST
-            <?xml version="1.0" encoding="UTF-8"?>
-            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-            <plist version="1.0">
-            <dict>
-              <key>method</key><string>ad-hoc</string>
-              <key>signingStyle</key><string>manual</string>
-              <key>teamID</key><string>${IOS_TEAM_ID}</string>
-              <key>provisioningProfiles</key>
-              <dict>
-                <key>${BUNDLE_ID}</key><string>${APP_NAME}</string>
-                <key>${BUNDLE_ID}.PacketTunnel</key><string>${TUN_NAME}</string>
-              </dict>
-            </dict>
-            </plist>
-            PLIST
+            printf '%s\n' \
+              '<?xml version="1.0" encoding="UTF-8"?>' \
+              '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+              '<plist version="1.0"><dict>' \
+              '<key>method</key><string>ad-hoc</string>' \
+              '<key>signingStyle</key><string>manual</string>' \
+              "<key>teamID</key><string>${IOS_TEAM_ID}</string>" \
+              '<key>provisioningProfiles</key><dict>' \
+              "<key>${BUNDLE_ID}</key><string>${APP_NAME}</string>" \
+              "<key>${BUNDLE_ID}.PacketTunnel</key><string>${TUN_NAME}</string>" \
+              '</dict></dict></plist>' > "${RUNNER_TEMP}/ExportOptions.plist"
 
             xcodebuild -exportArchive \
               -archivePath apps/ios/build/OmniVPN.xcarchive \
