@@ -31,7 +31,7 @@ const SIX_PLATFORMS = [
   { name: 'macOS 桌面端', tech: 'Electron + arm64/x64 内置 sing-box', path: 'apps/desktop', status: '已就绪' },
   { name: 'Linux / NAS / OpenWrt', tech: 'AppImage/deb + Daemon + Docker + fw4', path: 'apps/linux-daemon', status: '已就绪' },
   { name: 'Android 安卓端', tech: 'Kotlin + libsingbox.so + TUN + 悬浮窗 + 扫码', path: 'apps/android', status: '已就绪' },
-  { name: 'iOS 苹果端', tech: 'SwiftUI + NEPacketTunnelProvider + Libbox', path: 'apps/ios', status: '源码工程' },
+  { name: 'iOS 苹果端', tech: 'SwiftUI + NEPacketTunnelProvider + Libbox', path: 'apps/ios', status: '已就绪 (.ipa)' },
   { name: 'HarmonyOS NEXT 鸿蒙端', tech: 'ArkTS + VpnExtensionAbility + NAPI', path: 'apps/harmonyos', status: '源码工程' },
 ];
 

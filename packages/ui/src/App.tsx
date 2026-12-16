@@ -311,6 +311,11 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  useEffect(() => {
+    const isLight = state?.settings.theme === 'light';
+    document.documentElement.classList.toggle('light', isLight);
+  }, [state?.settings.theme]);
+
   if (!state) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-950 text-cyan-400 text-sm">
@@ -334,7 +339,7 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className={`min-h-screen md:h-screen md:overflow-hidden flex flex-col md:flex-row ${state.settings.theme === 'light' ? 'bg-slate-100 text-slate-900' : 'bg-slate-950 text-slate-100'}`}>
+    <div className={`min-h-screen md:h-screen md:overflow-hidden flex flex-col md:flex-row ${state.settings.theme === 'light' ? 'light bg-slate-100 text-slate-900' : 'bg-slate-950 text-slate-100'}`}>
       {/* 桌面端左侧导航栏 */}
       <aside className={`hidden md:flex md:flex-col w-64 shrink-0 overflow-y-auto border-r p-4 justify-between ${state.settings.theme === 'light' ? 'bg-white border-slate-200' : 'bg-slate-950/90 border-slate-800/80'}`}>
         <div className="space-y-6">

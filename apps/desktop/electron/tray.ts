@@ -27,6 +27,9 @@ export class OmniTray {
         : nativeImage.createFromDataURL(FALLBACK_ICON_DATA_URL);
     this.tray = new Tray(icon);
     this.tray.setToolTip('OmniVPN');
+    if (process.platform === 'win32') {
+      this.tray.on('click', () => this.cbs.onShowWindow());
+    }
     this.tray.on('double-click', () => this.cbs.onShowWindow());
     this.refresh({ connected: false, proxyMode: 'rule', systemProxy: false });
   }

@@ -25,6 +25,8 @@ export const QrCodeModal: React.FC<Props> = ({ title, subtitle, value, onClose }
   const handleCopy = () => {
     if (window.omniAndroidBridge) {
       window.omniAndroidBridge.invoke('writeClipboard', JSON.stringify({ text: value }));
+    } else if (window.webkit?.messageHandlers?.omniIosBridge) {
+      window.webkit.messageHandlers.omniIosBridge.postMessage({ method: 'writeClipboard', payload: { text: value } });
     } else {
       navigator.clipboard?.writeText(value);
     }

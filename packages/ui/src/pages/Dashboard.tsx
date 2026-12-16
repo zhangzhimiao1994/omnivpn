@@ -140,7 +140,7 @@ export const Dashboard: React.FC<Props> = ({
       <div className="glass-card p-6 md:p-8 relative overflow-hidden">
         <div className="absolute -right-24 -top-24 w-72 h-72 rounded-full bg-cyan-500/10 blur-3xl pointer-events-none" />
         <div className="flex flex-col md:flex-row items-center justify-between gap-6">
-          <div className="space-y-2 text-center md:text-left">
+          <div className="space-y-2 text-center md:text-left min-w-0">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
               <Zap className="w-3.5 h-3.5" />
               全协议多内核智能调度 · 当前平台：{status.platform.toUpperCase()}
@@ -148,11 +148,11 @@ export const Dashboard: React.FC<Props> = ({
             <h1 className="text-2xl md:text-3xl font-bold tracking-tight">
               {status.connected ? '代理隧道已运行' : '准备就绪，一键连接'}
             </h1>
-            <p className="text-sm text-slate-400">
+            <p className="text-sm text-slate-400 break-words">
               {activeChain
                 ? `当前链式代理：${activeChain.name}（${activeChain.hopNodeIds.length} 跳中转）`
                 : activeNode
-                  ? `当前节点：${activeNode.emoji || '🌐'} ${activeNode.name} · ${activeNode.protocol.toUpperCase()}${activeNode.metrics?.latencyMs ? ` · ${activeNode.metrics.latencyMs}ms` : ''}`
+                  ? `当前节点：${activeNode.emoji || '🌐'} ${activeNode.name} · ${activeNode.protocol.toUpperCase()}${activeNode.metrics?.latencyMs !== undefined ? (activeNode.metrics.latencyMs > 0 ? ` · ${activeNode.metrics.latencyMs} ms` : ' · 超时') : ''}`
                   : '尚未导入节点，点击下方或前往「节点与订阅」粘贴任意格式链接'}
             </p>
             {status.lastError && (
@@ -166,7 +166,7 @@ export const Dashboard: React.FC<Props> = ({
           <button
             disabled={busy}
             onClick={onToggleConnect}
-            className={`group relative w-32 h-32 rounded-full flex flex-col items-center justify-center font-semibold transition-all duration-300 shadow-2xl ${
+            className={`group relative shrink-0 w-32 h-32 rounded-full flex flex-col items-center justify-center font-semibold transition-all duration-300 shadow-2xl ${
               status.connected
                 ? 'bg-gradient-to-br from-emerald-400 to-cyan-500 text-slate-950 shadow-cyan-500/30 hover:scale-105'
                 : 'bg-gradient-to-br from-slate-800 to-slate-900 text-cyan-300 border-2 border-cyan-500/50 hover:border-cyan-400 hover:shadow-cyan-500/20 hover:scale-105'

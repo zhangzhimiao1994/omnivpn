@@ -189,7 +189,7 @@ export const SmartRouting: React.FC<Props> = ({
                 : '仅海外走代理（极速省流）：仅海外场景与已知海外规则集走代理，其余国内/小众站点全部原生直连'}
             </p>
           </div>
-          <div className="inline-flex bg-slate-950 p-1 rounded-xl border border-slate-800">
+          <div className="inline-flex flex-wrap gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
             <button
               onClick={() => onSaveSettings({ ...state.settings, routingStrategy: 'cn-direct' })}
               className={`px-3 py-1.5 rounded-lg font-medium transition ${

@@ -47,7 +47,7 @@ export async function checkDesktopUpdate(
   const repo = (config.githubRepo || 'zhangzhimiao1994/omnivpn').trim();
   const apiUrl = `https://api.github.com/repos/${repo}/releases/latest`;
   const headers: Record<string, string> = {
-    'User-Agent': 'OmniVPN-Updater/1.0.2',
+    'User-Agent': 'OmniVPN-Updater/1.0.9',
     Accept: 'application/vnd.github+json',
   };
   if (config.githubToken?.trim()) {
@@ -98,8 +98,9 @@ export async function downloadAndInstallDesktopUpdate(params: {
   info: AppUpdateInfo;
   config: UpdaterConfig;
   onProgress?: (p: UpdateDownloadProgress) => void;
+  onInstallerLaunched?: () => void;
 }): Promise<{ ok: boolean; message: string }> {
-  const { info, config, onProgress } = params;
+  const { info, config, onProgress, onInstallerLaunched } = params;
   if (!info.downloadUrl || !info.assetName) {
     return { ok: false, message: '当前 Release 中未找到适配本系统的安装包' };
   }
@@ -131,15 +132,21 @@ export async function downloadAndInstallDesktopUpdate(params: {
           route: cand.label,
         });
 
-        const headers: Record<string, string> = { 'User-Agent': 'OmniVPN-Updater/1.0.2' };
+        const headers: Record<string, string> = { 'User-Agent': 'OmniVPN-Updater/1.0.9' };
         if (config.githubToken?.trim() && !cand.isMirror) {
           headers.Authorization = `Bearer ${config.githubToken.trim()}`;
         }
 
-        const res = await fetchWithSystemProxy(cand.url, {
-          headers,
-          signal: controller.signal,
-        });
+        const connectTimeout = setTimeout(() => controller.abort(), 15000);
+        let res: Response;
+        try {
+          res = await fetchWithSystemProxy(cand.url, {
+            headers,
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(connectTimeout);
+        }
         if (!res.ok || !res.body) {
           throw new Error(`HTTP ${res.status}`);
         }
@@ -161,13 +168,28 @@ export async function downloadAndInstallDesktopUpdate(params: {
         let lastSpeedMs = Date.now();
         let speedBytesPerSec = 0;
 
+        const readWithTimeout = (timeoutMs: number) =>
+          new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+            const t = setTimeout(() => reject(new Error('下载卡顿超时，正在切换更快线路')), timeoutMs);
+            reader.read().then(
+              (r) => {
+                clearTimeout(t);
+                resolve(r);
+              },
+              (e) => {
+                clearTimeout(t);
+                reject(e);
+              },
+            );
+          });
+
         try {
           while (true) {
             if (controller.signal.aborted) {
               await reader.cancel().catch(() => {});
               throw new Error('用户已取消下载');
             }
-            const { done, value } = await reader.read();
+            const { done, value } = await readWithTimeout(12000);
             if (done) break;
             if (value) {
               fileStream.write(Buffer.from(value));
@@ -231,6 +253,7 @@ export async function downloadAndInstallDesktopUpdate(params: {
         if (openErr) {
           return { ok: false, message: `安装包已下载至 ${targetFile}，但自动拉起失败：${openErr}` };
         }
+        onInstallerLaunched?.();
         return { ok: true, message: `已下载并启动新版安装程序：${safeName}` };
       } catch (err) {
         try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch { /* ignore */ }

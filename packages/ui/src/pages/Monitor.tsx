@@ -68,6 +68,8 @@ export const Monitor: React.FC<Props> = ({
     const text = visibleLogs.join('\n');
     if (window.omniAndroidBridge) {
       window.omniAndroidBridge.invoke('writeClipboard', JSON.stringify({ text }));
+    } else if (window.webkit?.messageHandlers?.omniIosBridge) {
+      window.webkit.messageHandlers.omniIosBridge.postMessage({ method: 'writeClipboard', payload: { text } });
     } else {
       navigator.clipboard?.writeText(text);
     }
@@ -206,7 +208,7 @@ export const Monitor: React.FC<Props> = ({
             </button>
           </div>
         </div>
-        <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 h-72 overflow-y-auto font-mono text-[11px] space-y-1 text-slate-300 select-text">
+        <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 h-72 overflow-y-auto font-mono text-[11px] space-y-1 text-slate-300 select-text break-all">
           {visibleLogs.length === 0 ? (
             <div className="text-slate-500">等待内核输出日志...（连接节点或执行外网测速后将实时显示）</div>
           ) : (
@@ -230,7 +232,7 @@ export const Monitor: React.FC<Props> = ({
 
       {/* 活跃连接表 */}
       <div className="glass-card p-5 space-y-3">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-sm font-semibold flex items-center gap-2">
             <Activity className="w-4 h-4 text-emerald-400" />
             活跃连接（{visible.length}）
@@ -239,7 +241,7 @@ export const Monitor: React.FC<Props> = ({
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="过滤域名 / 进程 / 规则..."
-            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs w-56"
+            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs w-full sm:w-56"
           />
         </div>
 

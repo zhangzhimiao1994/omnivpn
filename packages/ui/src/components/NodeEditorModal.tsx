@@ -88,7 +88,14 @@ export const NodeEditorModal: React.FC<Props> = ({
   };
 
   const handleCopyUri = () => {
-    navigator.clipboard?.writeText(encodeNodeToUri(node));
+    const uri = encodeNodeToUri(node);
+    if (window.omniAndroidBridge) {
+      window.omniAndroidBridge.invoke('writeClipboard', JSON.stringify({ text: uri }));
+    } else if (window.webkit?.messageHandlers?.omniIosBridge) {
+      window.webkit.messageHandlers.omniIosBridge.postMessage({ method: 'writeClipboard', payload: { text: uri } });
+    } else {
+      navigator.clipboard?.writeText(uri);
+    }
     setCopiedUri(true);
     setTimeout(() => setCopiedUri(false), 1800);
   };

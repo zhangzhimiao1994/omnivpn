@@ -133,7 +133,7 @@ export const Settings: React.FC<Props> = ({
             涵盖 Clash Verge / v2rayN / Exclave / NekoBox / Surge 全部核心参数，修改后即时同步编译到底层多内核
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button onClick={handleExportBackup} className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 px-3 py-2 rounded-xl">
             <Download className="w-3.5 h-3.5 text-cyan-400" /> 导出全量备份
           </button>
@@ -147,7 +147,7 @@ export const Settings: React.FC<Props> = ({
       <div className="glass-card p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-cyan-300">1. 本地端口、局域网共享与终端快捷代理</h2>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button onClick={() => copyTerminalCmd('powershell')} className="flex items-center gap-1 bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded-lg">
               <Copy className="w-3 h-3 text-cyan-400" />
               {copiedCmd === 'powershell' ? '已复制 PowerShell' : '复制 PowerShell 代理命令'}
@@ -204,7 +204,7 @@ export const Settings: React.FC<Props> = ({
       {/* 2. TUN 虚拟网卡与路由高级 */}
       <div className="glass-card p-5 space-y-3">
         <h2 className="text-sm font-semibold text-cyan-300">2. TUN 虚拟网卡与路由高级</h2>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 items-end">
           <label className="space-y-1">
             <span className="text-slate-400">TUN 协议栈</span>
             <select value={settings.tunStack} onChange={(e) => onSave({ ...settings, tunStack: e.target.value as AppSettings['tunStack'] })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2">
@@ -226,7 +226,7 @@ export const Settings: React.FC<Props> = ({
               <option value="only_ipv6">仅 IPv6</option>
             </select>
           </label>
-          <label className="flex items-center justify-between bg-slate-950/60 border border-slate-800 rounded-xl px-3 py-2 mt-5 cursor-pointer">
+          <label className="flex items-center justify-between bg-slate-950/60 border border-slate-800 rounded-xl px-3 h-[34px] cursor-pointer">
             <span>严格路由 (Strict Route)</span>
             <input type="checkbox" checked={settings.strictRoute ?? true} onChange={(e) => onSave({ ...settings, strictRoute: e.target.checked })} className="accent-cyan-400" />
           </label>
@@ -236,7 +236,7 @@ export const Settings: React.FC<Props> = ({
       {/* 3. DNS 防污染、Fake-IP 与自定义 Hosts */}
       <div className="glass-card p-5 space-y-4">
         <h2 className="text-sm font-semibold text-cyan-300">3. DNS 防污染、Fake-IP 与静态 Hosts</h2>
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
           <label className="space-y-1">
             <span className="text-slate-400">国内直连 DoH DNS</span>
             <input value={settings.domesticDns} onChange={(e) => onSave({ ...settings, domesticDns: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 font-mono" />
@@ -249,7 +249,7 @@ export const Settings: React.FC<Props> = ({
             <span className="text-slate-400">Fake-IP 网段</span>
             <input value={settings.fakeIpRange || '198.18.0.0/15'} onChange={(e) => onSave({ ...settings, fakeIpRange: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 font-mono" />
           </label>
-          <label className="flex items-center justify-between bg-slate-950/60 border border-slate-800 rounded-xl px-3 py-2 mt-5 cursor-pointer">
+          <label className="flex items-center justify-between bg-slate-950/60 border border-slate-800 rounded-xl px-3 h-[34px] cursor-pointer">
             <span>启用 Fake-IP 映射</span>
             <input type="checkbox" checked={settings.fakeIp} onChange={(e) => onSave({ ...settings, fakeIp: e.target.checked })} className="accent-cyan-400" />
           </label>
@@ -258,9 +258,9 @@ export const Settings: React.FC<Props> = ({
         {/* 自定义 Hosts */}
         <div className="space-y-2 pt-2 border-t border-slate-800">
           <div className="text-slate-400">自定义 Hosts 映射（如家里 NAS / 内网服务）：</div>
-          <div className="flex gap-2">
-            <input value={hostDomain} onChange={(e) => setHostDomain(e.target.value)} placeholder="域名，如 nas.local" className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 font-mono" />
-            <input value={hostIp} onChange={(e) => setHostIp(e.target.value)} placeholder="IP 地址，如 192.168.1.100" className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 font-mono" />
+          <div className="flex flex-wrap gap-2">
+            <input value={hostDomain} onChange={(e) => setHostDomain(e.target.value)} placeholder="域名，如 nas.local" className="flex-1 min-w-[140px] bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 font-mono" />
+            <input value={hostIp} onChange={(e) => setHostIp(e.target.value)} placeholder="IP 地址，如 192.168.1.100" className="flex-1 min-w-[140px] bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 font-mono" />
             <button onClick={addCustomHost} className="flex items-center gap-1 bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-xl">
               <Plus className="w-3.5 h-3.5" /> 添加
             </button>

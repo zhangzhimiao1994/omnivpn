@@ -73,7 +73,7 @@ export const ChainBuilder: React.FC<Props> = ({
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="链路方案名称"
-            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs w-64"
+            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs w-64 max-w-full"
           />
           <button
             onClick={() => setHops([...hops, ''])}
@@ -150,7 +150,7 @@ export const ChainBuilder: React.FC<Props> = ({
               key={chain.id}
               className={`glass-card p-4 space-y-3 ${active ? 'border-cyan-400 ring-1 ring-cyan-400/40' : ''}`}
             >
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 font-semibold text-sm">
                   <GitBranch className="w-4 h-4 text-cyan-400" />
                   {chain.name}

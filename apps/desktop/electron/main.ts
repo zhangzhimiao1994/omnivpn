@@ -4,7 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { BrowserWindow, app, ipcMain } from 'electron';
+import { BrowserWindow, Menu, app, ipcMain, shell } from 'electron';
 import {
   EXTERNAL_TEST_TARGETS,
   FailoverManager,
@@ -919,6 +919,15 @@ function registerIpc(): void {
       info,
       config: store.get().settings.updater,
       onProgress: (p) => mainWindow?.webContents.send('omni:update-progress', p),
+      onInstallerLaunched: () => {
+        // Windows 下拉起 NSIS 安装程序后主动退出托盘常驻，防止文件占用导致覆盖安装失败
+        if (process.platform === 'win32') {
+          setTimeout(() => {
+            isQuitting = true;
+            app.quit();
+          }, 1500);
+        }
+      },
     }),
   );
   ipcMain.handle('omni:cancelUpdateDownload', () => {
@@ -976,6 +985,21 @@ function createWindow(): void {
       nodeIntegration: false,
     },
   });
+  if (process.platform !== 'darwin') {
+    Menu.setApplicationMenu(null);
+  }
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) {
+      shell.openExternal(url).catch(() => {});
+    }
+    return { action: 'deny' };
+  });
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.key === 'F12' || (input.control && input.shift && input.key.toLowerCase() === 'i')) {
+      mainWindow?.webContents.toggleDevTools();
+      event.preventDefault();
+    }
+  });
   mainWindow.once('ready-to-show', () => {
     if (!store.get().settings.silentStart) {
       mainWindow?.show();
@@ -996,6 +1020,18 @@ function createWindow(): void {
     }
   });
 }
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
 
 app.whenReady().then(() => {
   applyAutoStart(store.get().settings);
@@ -1091,3 +1127,4 @@ app.on('before-quit', async () => {
   await doDisconnect().catch(() => {});
   await coreManager.stopAll().catch(() => {});
 });
+}

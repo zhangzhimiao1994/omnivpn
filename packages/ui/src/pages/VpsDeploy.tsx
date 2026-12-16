@@ -111,7 +111,7 @@ export const VpsDeploy: React.FC<Props> = ({
             一键把本机或自有 VPS 变为多协议 VPN 服务器（VLESS Reality + Hysteria2 + SS2022 + Trojan + TUIC + AnyTLS + AmneziaWG），支持多用户签发与六端私有订阅分发
           </p>
         </div>
-        <div className="flex gap-2 text-xs">
+        <div className="flex flex-wrap gap-2 text-xs">
           <button
             onClick={() => setSubTab('hosting')}
             className={`px-3.5 py-2 rounded-xl ${subTab === 'hosting' ? 'bg-cyan-500 text-slate-950 font-semibold' : 'bg-slate-800'}`}
@@ -164,8 +164,8 @@ export const VpsDeploy: React.FC<Props> = ({
                       selectedServer?.id === srv.id ? 'border-cyan-400 ring-1 ring-cyan-400/40' : ''
                     }`}
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-sm">{srv.name}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-sm truncate">{srv.name}</span>
                       <span className={`px-2 py-0.5 rounded-full text-[10px] ${srv.running ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}>
                         {srv.running ? '运行中' : srv.mode === 'local' ? '本机托管' : '远程 VPS'}
                       </span>
