@@ -701,7 +701,8 @@ rules:
       expect(cfgHk.route.rule_set.some((rs: { tag: string }) => rs.tag === 'geoip-cn')).toBe(true);
       expect(cfgHk.route.rule_set.some((rs: { tag: string }) => rs.tag === 'geosite-geolocation-!cn')).toBe(true);
       expect(cfgHk.route.rule_set.some((rs: { tag: string }) => rs.tag === 'geosite-category-ads-all')).toBe(false);
-      expect(cfgHk.dns.independent_cache).toBe(true);
+      expect(cfgHk.dns.independent_cache).toBeUndefined();
+      expect(cfgHk.experimental.cache_file).toBeUndefined();
 
       // 美国主节点 + smart-rescue：ChatGPT 走 PROXY 单出口不拆 IP
       const bundleUs = compileRuntimeBundle({

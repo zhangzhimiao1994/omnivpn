@@ -2,6 +2,14 @@
 
 版本号遵循 [Semantic Versioning](https://semver.org/)。
 
+## [v1.0.7] - 2026-12-16
+
+### 修复 macOS 切节点不生效、TUN 崩溃与系统代理适配
+- **修复切换节点后仍连旧失效节点（`cache.db` 覆盖 `PROXY` 选择）**：移除 `sing-box` 默认开启的 `experimental.cache_file` 并在 `PROXY` 选择器启用 `interrupt_exist_connections: true`，彻底避免测速内核或历史缓存把旧节点写死在 `cache.db` 中导致界面切节点无效。
+- **修复 macOS 开启 TUN 立即崩溃（`bad tun name: omnivpn-tun0`）**：移除写死的 `interface_name: "omnivpn-tun0"`，改为由 `sing-box` 按系统自动分配原生网卡名（macOS/iOS 自动分配 `utunX`）；新增 macOS TUN 一次性原生管理员提权（`sing-box-tun` setuid，后续重连免密），若用户取消授权自动平滑回退到「系统代理」模式不再卡死。
+- **修复 macOS 系统代理仅硬编码 Wi-Fi 的问题**：`networksetup` 改为自动枚举所有活跃网络接口（Wi-Fi / 有线以太网 / USB-C 扩展坞 / 雷电桥接），同时显式开启代理状态并写入本地与内网绕过列表。
+- **清理 `sing-box 1.14` 废弃告警**：移除 `dns.independent_cache` 废弃项，启动日志更干净。
+
 ## [v1.0.6] - 2026-12-16
 
 ### iOS 原生完整版（内置 sing-box 1.14.9 Libbox + 50MB 内存保护 + CI 自动打 IPA）

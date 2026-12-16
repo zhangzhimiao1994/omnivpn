@@ -159,6 +159,7 @@ export class CoreProcessManager {
       }
       cfg.inbounds = inbounds;
       cfg.experimental = cfg.experimental || {};
+      delete (cfg.experimental as Record<string, unknown>).cache_file;
       cfg.experimental.clash_api = {
         ...(cfg.experimental.clash_api || {}),
         external_controller: `127.0.0.1:${probeApiPort}`,
@@ -419,6 +420,23 @@ export class CoreProcessManager {
       return { ok: false, error: msg };
     }
 
+    let launchBinPath = binPath;
+    if (bundle.primaryCore === 'sing-box' && process.platform === 'darwin') {
+      let hasTunInbound = false;
+      try {
+        const parsedCfg = JSON.parse(finalConfigContent) as { inbounds?: Array<{ type?: string }> };
+        hasTunInbound = Boolean(parsedCfg.inbounds?.some((i) => i.type === 'tun'));
+      } catch { /* ignore */ }
+      if (hasTunInbound) {
+        const elevated = await this.ensureMacTunBinary(binPath);
+        if (!elevated.ok) {
+          this.appendLog(`ERROR: ${elevated.error}`);
+          return { ok: false, error: elevated.error };
+        }
+        launchBinPath = elevated.binPath;
+      }
+    }
+
     const args =
       bundle.primaryCore === 'sing-box'
         ? ['run', '-c', configPath]
@@ -431,11 +449,11 @@ export class CoreProcessManager {
               : [configPath];
 
     this.lastClientErrLine = '';
-    this.appendLog(`启动内核 ${bundle.primaryCore} (${binPath})，配置文件：${configPath}`);
-    if (process.platform !== 'win32') {
-      try { fs.chmodSync(binPath, 0o755); } catch { /* 只读目录忽略 */ }
+    this.appendLog(`启动内核 ${bundle.primaryCore} (${launchBinPath})，配置文件：${configPath}`);
+    if (process.platform !== 'win32' && launchBinPath === binPath) {
+      try { fs.chmodSync(launchBinPath, 0o755); } catch { /* 只读目录忽略 */ }
     }
-    const proc = spawn(binPath, args, {
+    const proc = spawn(launchBinPath, args, {
       cwd: this.runtimeDir,
       shell: false,
       env: { ...process.env, NO_COLOR: '1' },
@@ -594,6 +612,8 @@ export class CoreProcessManager {
         }
         if (process.platform === 'win32' && /access is denied|operation not permitted|configure tun|wintun/i.test(trimmed)) {
           this.appendLog('[提示] Windows 下开启 TUN 虚拟网卡模式需要以管理员身份运行 OmniVPN。');
+        } else if (process.platform === 'darwin' && /operation not permitted|configure tun|bad tun name/i.test(trimmed)) {
+          this.appendLog('[提示] macOS 下开启 TUN 虚拟网卡需要管理员授权，否则请改用「系统代理」模式。');
         }
       }
     });
@@ -604,5 +624,43 @@ export class CoreProcessManager {
         for (const cb of this.exitListeners) cb(code, this.lastClientErrLine);
       }
     });
+  }
+
+  /** macOS TUN 模式一次性提权：将 sing-box 复制到可写目录并授予 root setuid，后续无需重复输入密码 */
+  private async ensureMacTunBinary(binPath: string): Promise<{ ok: boolean; binPath: string; error?: string }> {
+    if (process.platform !== 'darwin' || (typeof process.getuid === 'function' && process.getuid() === 0)) {
+      return { ok: true, binPath };
+    }
+    const elevatedPath = path.join(this.coresDir, 'sing-box-tun');
+    const isReady = (): boolean => {
+      try {
+        const srcStat = fs.statSync(binPath);
+        const dstStat = fs.statSync(elevatedPath);
+        return dstStat.size === srcStat.size && dstStat.uid === 0 && (dstStat.mode & 0o4000) !== 0;
+      } catch {
+        return false;
+      }
+    };
+    if (isReady()) {
+      return { ok: true, binPath: elevatedPath };
+    }
+    try {
+      const escSh = (p: string) => `'${p.replace(/'/g, "'\\''")}'`;
+      const cmd = `cp -f ${escSh(binPath)} ${escSh(elevatedPath)} && chown root:wheel ${escSh(elevatedPath)} && chmod 4755 ${escSh(elevatedPath)}`;
+      const appleScript = `do shell script "${cmd.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}" with prompt "OmniVPN 需要一次管理员授权以启用 macOS TUN 虚拟网卡模式" with administrator privileges`;
+      this.appendLog('macOS TUN 模式首次启用，正在请求系统管理员授权...');
+      await execFileAsync('osascript', ['-e', appleScript], { timeout: 60000 });
+      if (isReady()) {
+        this.appendLog(`macOS TUN 提权核心已就绪：${elevatedPath}`);
+        return { ok: true, binPath: elevatedPath };
+      }
+    } catch {
+      // 用户取消或授权失败
+    }
+    return {
+      ok: false,
+      binPath,
+      error: 'macOS 开启 TUN 虚拟网卡需要管理员授权（或请关闭 TUN，改用「系统代理」模式）',
+    };
   }
 }

@@ -46,15 +46,38 @@ export async function setSystemProxy(enabled: boolean, port: number): Promise<vo
   }
 
   if (process.platform === 'darwin') {
-    const svc = 'Wi-Fi';
-    if (enabled) {
-      await execFileAsync('networksetup', ['-setwebproxy', svc, '127.0.0.1', String(safePort)]);
-      await execFileAsync('networksetup', ['-setsecurewebproxy', svc, '127.0.0.1', String(safePort)]);
-      await execFileAsync('networksetup', ['-setsocksfirewallproxy', svc, '127.0.0.1', String(safePort)]);
-    } else {
-      await execFileAsync('networksetup', ['-setwebproxystate', svc, 'off']);
-      await execFileAsync('networksetup', ['-setsecurewebproxystate', svc, 'off']);
-      await execFileAsync('networksetup', ['-setsocksfirewallproxystate', svc, 'off']);
+    const macBypass = ['127.0.0.1', 'localhost', '*.local', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'timestamp.apple.com'];
+    let services: string[] = ['Wi-Fi'];
+    try {
+      const { stdout } = await execFileAsync('networksetup', ['-listallnetworkservices'], { timeout: 4000 });
+      const parsed = stdout
+        .split(/\r?\n/)
+        .slice(1)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0 && !line.startsWith('*'));
+      if (parsed.length > 0) services = parsed;
+    } catch {
+      // 回退默认 Wi-Fi
+    }
+
+    for (const svc of services) {
+      try {
+        if (enabled) {
+          await execFileAsync('networksetup', ['-setwebproxy', svc, '127.0.0.1', String(safePort)]);
+          await execFileAsync('networksetup', ['-setsecurewebproxy', svc, '127.0.0.1', String(safePort)]);
+          await execFileAsync('networksetup', ['-setsocksfirewallproxy', svc, '127.0.0.1', String(safePort)]);
+          await execFileAsync('networksetup', ['-setwebproxystate', svc, 'on']);
+          await execFileAsync('networksetup', ['-setsecurewebproxystate', svc, 'on']);
+          await execFileAsync('networksetup', ['-setsocksfirewallproxystate', svc, 'on']);
+          await execFileAsync('networksetup', ['-setproxybypassdomains', svc, ...macBypass]);
+        } else {
+          await execFileAsync('networksetup', ['-setwebproxystate', svc, 'off']);
+          await execFileAsync('networksetup', ['-setsecurewebproxystate', svc, 'off']);
+          await execFileAsync('networksetup', ['-setsocksfirewallproxystate', svc, 'off']);
+        }
+      } catch {
+        // 跳过未连接或虚拟网卡，确保当前活跃网络接口正常生效
+      }
     }
     return;
   }

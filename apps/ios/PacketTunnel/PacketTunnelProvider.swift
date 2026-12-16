@@ -223,13 +223,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             root["route"] = route
         }
 
-        // 3. 将 cache_file 重定向到可写 App Group 目录，避免只读沙盒启动报错
-        var experimental = (root["experimental"] as? [String: Any]) ?? [:]
-        var cacheFile = (experimental["cache_file"] as? [String: Any]) ?? [:]
-        cacheFile["enabled"] = true
-        cacheFile["path"] = "\(workingPath)/cache.db"
-        experimental["cache_file"] = cacheFile
-        root["experimental"] = experimental
+        // 3. 若配置显式开启了 cache_file，将其重定向到可写 App Group 目录（默认关闭以防覆盖用户选中节点）
+        if var experimental = root["experimental"] as? [String: Any],
+           var cacheFile = experimental["cache_file"] as? [String: Any],
+           (cacheFile["enabled"] as? Bool) == true {
+            cacheFile["path"] = "\(workingPath)/cache.db"
+            experimental["cache_file"] = cacheFile
+            root["experimental"] = experimental
+        }
 
         guard let outData = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted]),
               let outStr = String(data: outData, encoding: .utf8) else {

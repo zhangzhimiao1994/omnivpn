@@ -169,6 +169,18 @@ async function doConnect(params?: { nodeId?: string; chainId?: string }): Promis
   runtimeStatus.connecting = true;
   runtimeStatus.lastError = undefined;
   const started = await coreManager.startClient(bundle);
+  if (
+    !started.ok &&
+    latest.settings.tunMode &&
+    process.platform === 'darwin' &&
+    /管理员授权|operation not permitted|configure tun|bad tun name/i.test(started.error || '')
+  ) {
+    coreManager.appendLog('[提示] macOS TUN 模式未获管理员授权或初始化失败，已自动回退到「系统代理」模式重新连接');
+    store.save({ settings: { ...latest.settings, tunMode: false, systemProxy: true } });
+    runtimeStatus.tunMode = false;
+    runtimeStatus.connecting = false;
+    return doConnect(params);
+  }
   runtimeStatus.connecting = false;
   runtimeStatus.activeCore = bundle.primaryCore;
   runtimeStatus.connected = started.ok;
@@ -178,9 +190,13 @@ async function doConnect(params?: { nodeId?: string; chainId?: string }): Promis
     loadedMainNodeIds = new Set(latest.nodes.map((n) => n.id));
     connectedAt = Date.now();
     if (latest.settings.systemProxy) {
-      await setSystemProxy(true, latest.settings.mixedPort);
-      runtimeStatus.systemProxy = true;
-      coreManager.appendLog(`已接管系统代理 -> 127.0.0.1:${latest.settings.mixedPort}`);
+      try {
+        await setSystemProxy(true, latest.settings.mixedPort);
+        runtimeStatus.systemProxy = true;
+        coreManager.appendLog(`已接管系统代理 -> 127.0.0.1:${latest.settings.mixedPort}`);
+      } catch (err) {
+        coreManager.appendLog(`WARN: 设置系统代理失败：${err instanceof Error ? err.message : String(err)}`);
+      }
     } else if (!latest.settings.tunMode) {
       coreManager.appendLog('[提示] 内核已运行，但「系统代理」与「TUN」均未开启，浏览器流量不会走代理；请在总览页打开系统代理开关。');
     }
@@ -192,7 +208,9 @@ async function doConnect(params?: { nodeId?: string; chainId?: string }): Promis
 async function doDisconnect(): Promise<RuntimeStatus> {
   await coreManager.stopClient();
   if (runtimeStatus.systemProxy) {
-    await setSystemProxy(false, store.get().settings.mixedPort);
+    try {
+      await setSystemProxy(false, store.get().settings.mixedPort);
+    } catch { /* ignore */ }
     runtimeStatus.systemProxy = false;
   }
   runtimeStatus.connected = false;
@@ -240,8 +258,12 @@ function registerIpc(): void {
   ipcMain.handle('omni:toggleSystemProxy', async (_e, enabled: boolean) => {
     const d = store.get();
     store.save({ settings: { ...d.settings, systemProxy: enabled } });
-    await setSystemProxy(enabled, d.settings.mixedPort);
-    runtimeStatus.systemProxy = enabled;
+    try {
+      await setSystemProxy(enabled, d.settings.mixedPort);
+      runtimeStatus.systemProxy = enabled;
+    } catch (err) {
+      coreManager.appendLog(`WARN: 切换系统代理失败：${err instanceof Error ? err.message : String(err)}`);
+    }
     broadcastStatus();
     return getSnapshot().status;
   });
