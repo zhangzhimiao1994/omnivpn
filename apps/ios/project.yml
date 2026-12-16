@@ -108,4 +108,5 @@ targets:
         embed: false
       - sdk: Network.framework
       - sdk: NetworkExtension.framework
+      - sdk: UIKit.framework
       - sdk: libresolv.tbd
