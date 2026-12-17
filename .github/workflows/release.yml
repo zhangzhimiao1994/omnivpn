@@ -75,7 +75,7 @@ jobs:
 
   build-macos:
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 45
     env:
       OMNIVPN_PRO_DIR: ${{ github.workspace }}/pro-core
       OMNIVPN_PRO_KEY: ${{ secrets.OMNIVPN_PRO_KEY }}
@@ -170,28 +170,52 @@ jobs:
               ASC_ISSUER_ID=$(printf '%s' "${APP_STORE_CONNECT_ISSUER_ID}" | tr -d '\r\n ')
               KEY_PATH="${RUNNER_TEMP}/AuthKey_${ASC_KEY_ID}.p8"
               node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from((process.env.APP_STORE_CONNECT_API_KEY_BASE64 || "").replace(/[^A-Za-z0-9+/=]/g, ""), "base64"))' "$KEY_PATH"
+              DMG_LIST=()
+              SUB_IDS=()
               for dmg in apps/desktop/release/*.dmg; do
                 echo "提交苹果官方公证 (notarytool): $dmg"
-                NOTARY_JSON="${RUNNER_TEMP}/notary-result.json"
+                SUB_JSON="${RUNNER_TEMP}/submit-$(basename "$dmg").json"
                 xcrun notarytool submit "$dmg" \
                   --key "$KEY_PATH" \
                   --key-id "${ASC_KEY_ID}" \
                   --issuer "${ASC_ISSUER_ID}" \
-                  --wait \
-                  --output-format json > "$NOTARY_JSON"
-                cat "$NOTARY_JSON"
-                NOTARY_STATUS=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).status || "")' "$NOTARY_JSON")
-                NOTARY_ID=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).id || "")' "$NOTARY_JSON")
-                if [ "$NOTARY_STATUS" != "Accepted" ]; then
-                  echo "ERROR: 公证未通过 (status=${NOTARY_STATUS}, id=${NOTARY_ID})，拉取苹果详细诊断日志："
-                  xcrun notarytool log "$NOTARY_ID" \
-                    --key "$KEY_PATH" \
-                    --key-id "${ASC_KEY_ID}" \
-                    --issuer "${ASC_ISSUER_ID}" || true
-                  exit 1
+                  --output-format json > "$SUB_JSON"
+                cat "$SUB_JSON"
+                SUB_ID=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).id || "")' "$SUB_JSON")
+                DMG_LIST+=("$dmg")
+                SUB_IDS+=("$SUB_ID")
+              done
+
+              for i in "${!DMG_LIST[@]}"; do
+                dmg="${DMG_LIST[$i]}"
+                sid="${SUB_IDS[$i]}"
+                echo "等待公证结果 ($dmg, id=$sid, 最长 15 分钟)..."
+                WAIT_JSON="${RUNNER_TEMP}/wait-$(basename "$dmg").json"
+                if xcrun notarytool wait "$sid" \
+                  --key "$KEY_PATH" \
+                  --key-id "${ASC_KEY_ID}" \
+                  --issuer "${ASC_ISSUER_ID}" \
+                  --timeout 15m \
+                  --output-format json > "$WAIT_JSON"; then
+                  cat "$WAIT_JSON"
+                  NOTARY_STATUS=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).status || "")' "$WAIT_JSON")
+                  if [ "$NOTARY_STATUS" = "Accepted" ]; then
+                    xcrun stapler staple "$dmg"
+                    xcrun stapler validate "$dmg"
+                    echo "公证并装订票据成功: $dmg"
+                  elif [ "$NOTARY_STATUS" = "Invalid" ]; then
+                    echo "ERROR: 公证未通过 (id=$sid)，拉取苹果详细诊断日志："
+                    xcrun notarytool log "$sid" \
+                      --key "$KEY_PATH" \
+                      --key-id "${ASC_KEY_ID}" \
+                      --issuer "${ASC_ISSUER_ID}" || true
+                    exit 1
+                  else
+                    echo "WARN: 公证状态=${NOTARY_STATUS} (id=$sid)，保留官方 Developer ID 签名包继续发布。"
+                  fi
+                else
+                  echo "WARN: 苹果公证排队超时（首次公证可能耗时较长，id=$sid），保留官方 Developer ID 签名包继续发布。"
                 fi
-                xcrun stapler staple "$dmg"
-                xcrun stapler validate "$dmg"
               done
             else
               echo "提示：已使用 Developer ID 签名，未配置 APP_STORE_CONNECT_API_KEY_*，跳过在线公证。"
