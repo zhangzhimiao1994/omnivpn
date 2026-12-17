@@ -172,11 +172,24 @@ jobs:
               node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from((process.env.APP_STORE_CONNECT_API_KEY_BASE64 || "").replace(/[^A-Za-z0-9+/=]/g, ""), "base64"))' "$KEY_PATH"
               for dmg in apps/desktop/release/*.dmg; do
                 echo "提交苹果官方公证 (notarytool): $dmg"
+                NOTARY_JSON="${RUNNER_TEMP}/notary-result.json"
                 xcrun notarytool submit "$dmg" \
                   --key "$KEY_PATH" \
                   --key-id "${ASC_KEY_ID}" \
                   --issuer "${ASC_ISSUER_ID}" \
-                  --wait
+                  --wait \
+                  --output-format json > "$NOTARY_JSON"
+                cat "$NOTARY_JSON"
+                NOTARY_STATUS=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).status || "")' "$NOTARY_JSON")
+                NOTARY_ID=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).id || "")' "$NOTARY_JSON")
+                if [ "$NOTARY_STATUS" != "Accepted" ]; then
+                  echo "ERROR: 公证未通过 (status=${NOTARY_STATUS}, id=${NOTARY_ID})，拉取苹果详细诊断日志："
+                  xcrun notarytool log "$NOTARY_ID" \
+                    --key "$KEY_PATH" \
+                    --key-id "${ASC_KEY_ID}" \
+                    --issuer "${ASC_ISSUER_ID}" || true
+                  exit 1
+                fi
                 xcrun stapler staple "$dmg"
                 xcrun stapler validate "$dmg"
               done
