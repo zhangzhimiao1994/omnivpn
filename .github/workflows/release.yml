@@ -114,7 +114,8 @@ jobs:
             if [ -s "${RUNNER_TEMP}/DevIDG2.cer" ]; then
               security import "${RUNNER_TEMP}/DevIDG2.cer" -k "$KEYCHAIN_PATH" -A || true
             fi
-            security import "$P12_PATH" -P "${MAC_CERT_P12_PASSWORD:-}" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            MAC_PASS=$(printf '%s' "${MAC_CERT_P12_PASSWORD:-}" | tr -d '\r\n')
+            security import "$P12_PATH" -P "$MAC_PASS" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
             security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain
             security default-keychain -s "$KEYCHAIN_PATH"
             security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
@@ -165,14 +166,16 @@ jobs:
               codesign --force --timestamp --sign "$MAC_SIGN_IDENTITY" "$dmg"
             done
             if [ -n "${APP_STORE_CONNECT_API_KEY_BASE64:-}" ] && [ -n "${APP_STORE_CONNECT_KEY_ID:-}" ] && [ -n "${APP_STORE_CONNECT_ISSUER_ID:-}" ]; then
-              KEY_PATH="${RUNNER_TEMP}/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
+              ASC_KEY_ID=$(printf '%s' "${APP_STORE_CONNECT_KEY_ID}" | tr -d '\r\n ')
+              ASC_ISSUER_ID=$(printf '%s' "${APP_STORE_CONNECT_ISSUER_ID}" | tr -d '\r\n ')
+              KEY_PATH="${RUNNER_TEMP}/AuthKey_${ASC_KEY_ID}.p8"
               node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from((process.env.APP_STORE_CONNECT_API_KEY_BASE64 || "").replace(/[^A-Za-z0-9+/=]/g, ""), "base64"))' "$KEY_PATH"
               for dmg in apps/desktop/release/*.dmg; do
                 echo "提交苹果官方公证 (notarytool): $dmg"
                 xcrun notarytool submit "$dmg" \
                   --key "$KEY_PATH" \
-                  --key-id "${APP_STORE_CONNECT_KEY_ID}" \
-                  --issuer "${APP_STORE_CONNECT_ISSUER_ID}" \
+                  --key-id "${ASC_KEY_ID}" \
+                  --issuer "${ASC_ISSUER_ID}" \
                   --wait
                 xcrun stapler staple "$dmg"
                 xcrun stapler validate "$dmg"
@@ -397,15 +400,17 @@ jobs:
           VER="${TAG#v}"
           brew install xcodegen
 
+          CLEAN_BUNDLE_ID=$(printf '%s' "${IOS_BUNDLE_ID:-}" | tr -d '\r\n ')
+          CLEAN_TEAM_ID=$(printf '%s' "${IOS_TEAM_ID:-}" | tr -d '\r\n ')
           sed -i '' "s/MARKETING_VERSION: \"[^\"]*\"/MARKETING_VERSION: \"${VER}\"/g" apps/ios/project.yml
-          if [ -n "${IOS_BUNDLE_ID:-}" ]; then
-            APP_GROUP="group.${IOS_BUNDLE_ID}"
-            sed -i '' "s/PRODUCT_BUNDLE_IDENTIFIER: com.omnivpn.ios.PacketTunnel/PRODUCT_BUNDLE_IDENTIFIER: ${IOS_BUNDLE_ID}.PacketTunnel/g" apps/ios/project.yml
-            sed -i '' "s/PRODUCT_BUNDLE_IDENTIFIER: com.omnivpn.ios/PRODUCT_BUNDLE_IDENTIFIER: ${IOS_BUNDLE_ID}/g" apps/ios/project.yml
+          if [ -n "${CLEAN_BUNDLE_ID}" ]; then
+            APP_GROUP="group.${CLEAN_BUNDLE_ID}"
+            sed -i '' "s/PRODUCT_BUNDLE_IDENTIFIER: com.omnivpn.ios.PacketTunnel/PRODUCT_BUNDLE_IDENTIFIER: ${CLEAN_BUNDLE_ID}.PacketTunnel/g" apps/ios/project.yml
+            sed -i '' "s/PRODUCT_BUNDLE_IDENTIFIER: com.omnivpn.ios/PRODUCT_BUNDLE_IDENTIFIER: ${CLEAN_BUNDLE_ID}/g" apps/ios/project.yml
             sed -i '' "s/group.com.omnivpn.shared/${APP_GROUP}/g" apps/ios/project.yml
           fi
-          if [ -n "${IOS_TEAM_ID:-}" ]; then
-            sed -i '' "s/DEVELOPMENT_TEAM: \"\"/DEVELOPMENT_TEAM: \"${IOS_TEAM_ID}\"/g" apps/ios/project.yml
+          if [ -n "${CLEAN_TEAM_ID}" ]; then
+            sed -i '' "s/DEVELOPMENT_TEAM: \"\"/DEVELOPMENT_TEAM: \"${CLEAN_TEAM_ID}\"/g" apps/ios/project.yml
           fi
 
           mkdir -p ios-dist
@@ -425,7 +430,8 @@ jobs:
             security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
             security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
             security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-            security import "$P12_PATH" -P "${IOS_CERT_P12_PASSWORD:-}" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            IOS_PASS=$(printf '%s' "${IOS_CERT_P12_PASSWORD:-}" | tr -d '\r\n')
+            security import "$P12_PATH" -P "$IOS_PASS" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
             security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain
             security default-keychain -s "$KEYCHAIN_PATH"
             security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
@@ -466,13 +472,13 @@ jobs:
 
             (cd apps/ios && xcodegen generate)
 
-            BUNDLE_ID="${IOS_BUNDLE_ID:-com.omnivpn.ios}"
+            BUNDLE_ID="${CLEAN_BUNDLE_ID:-com.omnivpn.ios}"
             xcodebuild -project apps/ios/OmniVPN.xcodeproj \
               -scheme OmniVPN \
               -configuration Release \
               -sdk iphoneos \
               -archivePath apps/ios/build/OmniVPN.xcarchive \
-              DEVELOPMENT_TEAM="${IOS_TEAM_ID}" \
+              DEVELOPMENT_TEAM="${CLEAN_TEAM_ID}" \
               archive
 
             printf '%s\n' \
@@ -481,7 +487,7 @@ jobs:
               '<plist version="1.0"><dict>' \
               "<key>method</key><string>${EXPORT_METHOD}</string>" \
               '<key>signingStyle</key><string>manual</string>' \
-              "<key>teamID</key><string>${IOS_TEAM_ID}</string>" \
+              "<key>teamID</key><string>${CLEAN_TEAM_ID}</string>" \
               '<key>provisioningProfiles</key><dict>' \
               "<key>${BUNDLE_ID}</key><string>${APP_NAME}</string>" \
               "<key>${BUNDLE_ID}.PacketTunnel</key><string>${TUN_NAME}</string>" \
@@ -495,13 +501,15 @@ jobs:
 
             if [ "${EXPORT_METHOD}" = "app-store-connect" ] && [ -n "${APP_STORE_CONNECT_API_KEY_BASE64:-}" ] && [ -n "${APP_STORE_CONNECT_KEY_ID:-}" ] && [ -n "${APP_STORE_CONNECT_ISSUER_ID:-}" ]; then
               echo "检测到 App Store Connect API Key，正在自动上传至 TestFlight / App Store Connect..."
+              ASC_KEY_ID=$(printf '%s' "${APP_STORE_CONNECT_KEY_ID}" | tr -d '\r\n ')
+              ASC_ISSUER_ID=$(printf '%s' "${APP_STORE_CONNECT_ISSUER_ID}" | tr -d '\r\n ')
               mkdir -p ~/.appstoreconnect/private_keys
-              node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from((process.env.APP_STORE_CONNECT_API_KEY_BASE64 || "").replace(/[^A-Za-z0-9+/=]/g, ""), "base64"))' ~/.appstoreconnect/private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8
+              node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from((process.env.APP_STORE_CONNECT_API_KEY_BASE64 || "").replace(/[^A-Za-z0-9+/=]/g, ""), "base64"))' ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
               xcrun altool --upload-app \
                 -f "ios-dist/OmniVPN-${VER}-ios.ipa" \
                 --type ios \
-                --apiKey "${APP_STORE_CONNECT_KEY_ID}" \
-                --apiIssuer "${APP_STORE_CONNECT_ISSUER_ID}" || echo "WARN: 自动上传 TestFlight 未成功（请确认已在 App Store Connect 新建 Bundle ID=${BUNDLE_ID} 的 App 记录），已签名 .ipa 仍会正常发布至 GitHub Release。"
+                --apiKey "${ASC_KEY_ID}" \
+                --apiIssuer "${ASC_ISSUER_ID}" || echo "WARN: 自动上传 TestFlight 未成功（请确认已在 App Store Connect 新建 Bundle ID=${BUNDLE_ID} 的 App 记录），已签名 .ipa 仍会正常发布至 GitHub Release。"
             fi
           else
             (cd apps/ios && xcodegen generate)
