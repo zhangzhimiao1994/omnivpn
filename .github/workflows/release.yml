@@ -332,6 +332,9 @@ jobs:
           IOS_TUNNEL_PROFILE_BASE64: ${{ secrets.IOS_TUNNEL_PROFILE_BASE64 }}
           IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
           IOS_BUNDLE_ID: ${{ secrets.IOS_BUNDLE_ID }}
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
           TAG="${{ inputs.tag || github.ref_name }}"
           VER="${TAG#v}"
@@ -348,7 +351,6 @@ jobs:
             sed -i '' "s/DEVELOPMENT_TEAM: \"\"/DEVELOPMENT_TEAM: \"${IOS_TEAM_ID}\"/g" apps/ios/project.yml
           fi
 
-          (cd apps/ios && xcodegen generate)
           mkdir -p ios-dist
 
           if [ -n "${IOS_CERT_P12_BASE64:-}" ] && [ -n "${IOS_APP_PROFILE_BASE64:-}" ] && [ -n "${IOS_TUNNEL_PROFILE_BASE64:-}" ]; then
@@ -371,12 +373,40 @@ jobs:
             security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
 
             mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-            APP_UUID=$(security cms -D -i "$APP_PROF" | plutil -extract UUID raw -)
-            TUN_UUID=$(security cms -D -i "$TUN_PROF" | plutil -extract UUID raw -)
-            APP_NAME=$(security cms -D -i "$APP_PROF" | plutil -extract Name raw -)
-            TUN_NAME=$(security cms -D -i "$TUN_PROF" | plutil -extract Name raw -)
+            APP_PLIST=$(security cms -D -i "$APP_PROF")
+            TUN_PLIST=$(security cms -D -i "$TUN_PROF")
+            APP_UUID=$(printf '%s' "$APP_PLIST" | plutil -extract UUID raw -)
+            TUN_UUID=$(printf '%s' "$TUN_PLIST" | plutil -extract UUID raw -)
+            APP_NAME=$(printf '%s' "$APP_PLIST" | plutil -extract Name raw -)
+            TUN_NAME=$(printf '%s' "$TUN_PLIST" | plutil -extract Name raw -)
             cp "$APP_PROF" ~/Library/MobileDevice/Provisioning\ Profiles/"${APP_UUID}.mobileprovision"
             cp "$TUN_PROF" ~/Library/MobileDevice/Provisioning\ Profiles/"${TUN_UUID}.mobileprovision"
+
+            if printf '%s' "$APP_PLIST" | grep -q "<key>ProvisionedDevices</key>"; then
+              EXPORT_METHOD="ad-hoc"
+            else
+              EXPORT_METHOD="app-store-connect"
+            fi
+            echo "检测到描述文件类型: ${EXPORT_METHOD} (App=${APP_NAME}, Tunnel=${TUN_NAME})"
+
+            # 为主 App 与 PacketTunnel 分别注入手动签名配置，确保多 Target 精确匹配各自 Profile
+            APP_NAME_ENV="$APP_NAME" TUN_NAME_ENV="$TUN_NAME" node -e '
+              const fs = require("fs");
+              let yml = fs.readFileSync("apps/ios/project.yml", "utf8");
+              let idx = 0;
+              const profiles = [process.env.APP_NAME_ENV, process.env.TUN_NAME_ENV];
+              yml = yml.replace(/CODE_SIGN_STYLE: Automatic/g, () => {
+                const prof = profiles[idx++] || profiles[0];
+                return [
+                  "CODE_SIGN_STYLE: Manual",
+                  "        CODE_SIGN_IDENTITY: \"Apple Distribution\"",
+                  `        PROVISIONING_PROFILE_SPECIFIER: "${prof}"`,
+                ].join("\n");
+              });
+              fs.writeFileSync("apps/ios/project.yml", yml, "utf8");
+            '
+
+            (cd apps/ios && xcodegen generate)
 
             BUNDLE_ID="${IOS_BUNDLE_ID:-com.omnivpn.ios}"
             xcodebuild -project apps/ios/OmniVPN.xcodeproj \
@@ -384,7 +414,6 @@ jobs:
               -configuration Release \
               -sdk iphoneos \
               -archivePath apps/ios/build/OmniVPN.xcarchive \
-              CODE_SIGN_STYLE=Manual \
               DEVELOPMENT_TEAM="${IOS_TEAM_ID}" \
               archive
 
@@ -392,7 +421,7 @@ jobs:
               '<?xml version="1.0" encoding="UTF-8"?>' \
               '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
               '<plist version="1.0"><dict>' \
-              '<key>method</key><string>ad-hoc</string>' \
+              "<key>method</key><string>${EXPORT_METHOD}</string>" \
               '<key>signingStyle</key><string>manual</string>' \
               "<key>teamID</key><string>${IOS_TEAM_ID}</string>" \
               '<key>provisioningProfiles</key><dict>' \
@@ -405,7 +434,19 @@ jobs:
               -exportOptionsPlist "${RUNNER_TEMP}/ExportOptions.plist" \
               -exportPath apps/ios/build/export
             cp apps/ios/build/export/OmniVPN.ipa "ios-dist/OmniVPN-${VER}-ios.ipa"
+
+            if [ "${EXPORT_METHOD}" = "app-store-connect" ] && [ -n "${APP_STORE_CONNECT_API_KEY_BASE64:-}" ] && [ -n "${APP_STORE_CONNECT_KEY_ID:-}" ] && [ -n "${APP_STORE_CONNECT_ISSUER_ID:-}" ]; then
+              echo "检测到 App Store Connect API Key，正在自动上传至 TestFlight / App Store Connect..."
+              mkdir -p ~/.appstoreconnect/private_keys
+              printf '%s' "$APP_STORE_CONNECT_API_KEY_BASE64" | tr -d '\r\n ' | base64 -d > ~/.appstoreconnect/private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8
+              xcrun altool --upload-app \
+                -f "ios-dist/OmniVPN-${VER}-ios.ipa" \
+                --type ios \
+                --apiKey "${APP_STORE_CONNECT_KEY_ID}" \
+                --apiIssuer "${APP_STORE_CONNECT_ISSUER_ID}"
+            fi
           else
+            (cd apps/ios && xcodegen generate)
             echo "未配置 Apple 签名 Secrets，构建未签名真机 ARM64 .ipa（支持 TrollStore / 个人证书重签）..."
             xcodebuild -project apps/ios/OmniVPN.xcodeproj \
               -scheme OmniVPN \
