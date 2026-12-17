@@ -106,7 +106,7 @@ jobs:
             KEYCHAIN_PATH="${RUNNER_TEMP}/omnivpn-mac.keychain-db"
             KEYCHAIN_PASS="omnivpn-mac-$(date +%s)"
             P12_PATH="${RUNNER_TEMP}/mac-dev-id.p12"
-            printf '%s' "$MAC_CERT_P12_BASE64" | tr -d '\r\n ' | base64 -d > "$P12_PATH"
+            node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from((process.env.MAC_CERT_P12_BASE64 || "").replace(/[^A-Za-z0-9+/=]/g, ""), "base64"))' "$P12_PATH"
             security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
             security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
             security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
@@ -118,7 +118,8 @@ jobs:
             security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain
             security default-keychain -s "$KEYCHAIN_PATH"
             security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-            SIGN_ID=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep "Developer ID Application" | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+            security find-identity -v -p codesigning "$KEYCHAIN_PATH" || true
+            SIGN_ID=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep "Developer ID Application" | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)
             if [ -n "$SIGN_ID" ]; then
               echo "MAC_SIGN_IDENTITY=${SIGN_ID}" >> "$GITHUB_ENV"
               echo "已启用 macOS 官方签名身份: ${SIGN_ID}"
@@ -165,7 +166,7 @@ jobs:
             done
             if [ -n "${APP_STORE_CONNECT_API_KEY_BASE64:-}" ] && [ -n "${APP_STORE_CONNECT_KEY_ID:-}" ] && [ -n "${APP_STORE_CONNECT_ISSUER_ID:-}" ]; then
               KEY_PATH="${RUNNER_TEMP}/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
-              printf '%s' "$APP_STORE_CONNECT_API_KEY_BASE64" | tr -d '\r\n ' | base64 -d > "$KEY_PATH"
+              node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from((process.env.APP_STORE_CONNECT_API_KEY_BASE64 || "").replace(/[^A-Za-z0-9+/=]/g, ""), "base64"))' "$KEY_PATH"
               for dmg in apps/desktop/release/*.dmg; do
                 echo "提交苹果官方公证 (notarytool): $dmg"
                 xcrun notarytool submit "$dmg" \
@@ -417,9 +418,9 @@ jobs:
             APP_PROF="${RUNNER_TEMP}/app.mobileprovision"
             TUN_PROF="${RUNNER_TEMP}/tunnel.mobileprovision"
 
-            printf '%s' "$IOS_CERT_P12_BASE64" | tr -d '\r\n ' | base64 -d > "$P12_PATH"
-            printf '%s' "$IOS_APP_PROFILE_BASE64" | tr -d '\r\n ' | base64 -d > "$APP_PROF"
-            printf '%s' "$IOS_TUNNEL_PROFILE_BASE64" | tr -d '\r\n ' | base64 -d > "$TUN_PROF"
+            node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from((process.env.IOS_CERT_P12_BASE64 || "").replace(/[^A-Za-z0-9+/=]/g, ""), "base64"))' "$P12_PATH"
+            node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from((process.env.IOS_APP_PROFILE_BASE64 || "").replace(/[^A-Za-z0-9+/=]/g, ""), "base64"))' "$APP_PROF"
+            node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from((process.env.IOS_TUNNEL_PROFILE_BASE64 || "").replace(/[^A-Za-z0-9+/=]/g, ""), "base64"))' "$TUN_PROF"
 
             security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
             security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
@@ -495,7 +496,7 @@ jobs:
             if [ "${EXPORT_METHOD}" = "app-store-connect" ] && [ -n "${APP_STORE_CONNECT_API_KEY_BASE64:-}" ] && [ -n "${APP_STORE_CONNECT_KEY_ID:-}" ] && [ -n "${APP_STORE_CONNECT_ISSUER_ID:-}" ]; then
               echo "检测到 App Store Connect API Key，正在自动上传至 TestFlight / App Store Connect..."
               mkdir -p ~/.appstoreconnect/private_keys
-              printf '%s' "$APP_STORE_CONNECT_API_KEY_BASE64" | tr -d '\r\n ' | base64 -d > ~/.appstoreconnect/private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8
+              node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from((process.env.APP_STORE_CONNECT_API_KEY_BASE64 || "").replace(/[^A-Za-z0-9+/=]/g, ""), "base64"))' ~/.appstoreconnect/private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8
               xcrun altool --upload-app \
                 -f "ios-dist/OmniVPN-${VER}-ios.ipa" \
                 --type ios \
