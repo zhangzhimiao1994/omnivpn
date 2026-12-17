@@ -12,6 +12,31 @@ final class TunnelManager {
     private var lastUpTotal: Int64 = 0
     private var lastDownTotal: Int64 = 0
     private var lastSampleAt: TimeInterval = 0
+    private let onDemandDefaultsKey = "omnivpn_ios_on_demand"
+
+    var isOnDemandPreferred: Bool {
+        UserDefaults.standard.bool(forKey: onDemandDefaultsKey)
+    }
+
+    func setOnDemandPreferred(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: onDemandDefaultsKey)
+        refreshManager { manager in
+            guard let manager else { return }
+            let connected = manager.connection.status == .connected || manager.connection.status == .reasserting
+            if connected {
+                if enabled {
+                    let rule = NEOnDemandRuleConnect()
+                    rule.interfaceTypeMatch = .any
+                    manager.onDemandRules = [rule]
+                    manager.isOnDemandEnabled = true
+                } else {
+                    manager.isOnDemandEnabled = false
+                    manager.onDemandRules = nil
+                }
+                manager.saveToPreferences { _ in }
+            }
+        }
+    }
 
     var appGroupId: String {
         (Bundle.main.object(forInfoDictionaryKey: "OmniAppGroupId") as? String)?
@@ -132,6 +157,15 @@ final class TunnelManager {
             manager.protocolConfiguration = proto
             manager.localizedDescription = "OmniVPN 全维智联"
             manager.isEnabled = true
+            if self.isOnDemandPreferred {
+                let rule = NEOnDemandRuleConnect()
+                rule.interfaceTypeMatch = .any
+                manager.onDemandRules = [rule]
+                manager.isOnDemandEnabled = true
+            } else {
+                manager.isOnDemandEnabled = false
+                manager.onDemandRules = nil
+            }
 
             manager.saveToPreferences { [weak self] saveErr in
                 guard let self else { return }
@@ -159,10 +193,23 @@ final class TunnelManager {
 
     func stopTunnel() {
         refreshManager { [weak self] manager in
-            manager?.connection.stopVPNTunnel()
-            self?.lastUpTotal = 0
-            self?.lastDownTotal = 0
-            self?.lastSampleAt = 0
+            guard let manager else { return }
+            let doStop = {
+                manager.connection.stopVPNTunnel()
+                self?.lastUpTotal = 0
+                self?.lastDownTotal = 0
+                self?.lastSampleAt = 0
+            }
+            if manager.isOnDemandEnabled {
+                // 必须先关闭 On-Demand 再停止隧道，否则 iOS 会立即自动拉起
+                manager.isOnDemandEnabled = false
+                manager.onDemandRules = nil
+                manager.saveToPreferences { _ in
+                    doStop()
+                }
+            } else {
+                doStop()
+            }
         }
     }
 

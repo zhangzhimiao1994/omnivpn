@@ -8,6 +8,10 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -91,6 +95,21 @@ class OmniVpnService : VpnService() {
                 ?.takeIf { it.isNotBlank() }
         }
 
+        fun setAutoStartEnabled(context: Context, enabled: Boolean) {
+            runCatching {
+                context.getSharedPreferences(LAST_VPN_PREFS, Context.MODE_PRIVATE).edit()
+                    .putBoolean("autoStartEnabled", enabled)
+                    .apply()
+            }
+        }
+
+        fun isAutoStartEnabled(context: Context): Boolean {
+            return runCatching {
+                context.getSharedPreferences(LAST_VPN_PREFS, Context.MODE_PRIVATE)
+                    .getBoolean("autoStartEnabled", false)
+            }.getOrDefault(false)
+        }
+
         fun buildResumeIntent(context: Context): Intent? {
             val cfgFile = File(context.filesDir, LAST_CONFIG_FILE)
             if (!cfgFile.exists() || cfgFile.length() <= 10L) return null
@@ -159,6 +178,7 @@ class OmniVpnService : VpnService() {
     }
 
     private var tunInterface: ParcelFileDescriptor? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var currentNodeName: String = "OmniVPN"
     private var connectedAtMs: Long = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -300,17 +320,69 @@ class OmniVpnService : VpnService() {
             AndroidCoreEngine.appendLog("已自动内核级绕过 $autoBypassedCount 个国内主流应用（微信/支付宝/淘宝/抖音等原生直连不卡顿）")
         }
         AndroidCoreEngine.start(applicationContext, core, configJson, tunFd, mixedPort, nodeName)
+        registerNetworkWatcher()
         connectedAtMs = System.currentTimeMillis()
         mainHandler.removeCallbacks(statsTicker)
         mainHandler.postDelayed(statsTicker, 1000L)
     }
 
+    private fun registerNetworkWatcher() {
+        unregisterNetworkWatcher()
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val req = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                    runCatching { setUnderlyingNetworks(arrayOf(network)) }
+                }
+                AndroidCoreEngine.appendLog("检测到底层网络切换（Wi-Fi/5G），已自动刷新隧道路由")
+            }
+
+            override fun onLost(network: Network) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                    val active = runCatching { cm.activeNetwork }.getOrNull()
+                    runCatching {
+                        setUnderlyingNetworks(if (active != null && active != network) arrayOf(active) else null)
+                    }
+                }
+            }
+        }
+        networkCallback = cb
+        runCatching { cm.registerNetworkCallback(req, cb) }
+    }
+
+    private fun unregisterNetworkWatcher() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        runCatching { cm.unregisterNetworkCallback(cb) }
+    }
+
     private fun stopTunnel() {
+        unregisterNetworkWatcher()
         mainHandler.removeCallbacks(statsTicker)
         connectedAtMs = 0L
         AndroidCoreEngine.stop()
         runCatching { tunInterface?.close() }
         tunInterface = null
+    }
+
+    override fun onRevoke() {
+        AndroidCoreEngine.appendLog("VPN 权限被系统或其他应用接管，正在自动清理隧道")
+        stopTunnel()
+        runCatching { onStoppedListener?.invoke() }
+        requestTileRefresh(applicationContext)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        } else {
+            @Suppress("DEPRECATION")
+            runCatching { stopForeground(true) }
+        }
+        stopSelf()
+        super.onRevoke()
     }
 
     private fun ensureChannel() {

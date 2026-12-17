@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Network
 import SwiftUI
@@ -202,6 +203,16 @@ struct WebBridgeView: UIViewRepresentable {
                     dispatchStringEvent("omni-incoming-import", detail: pending)
                 }
 
+            case "scanQrCode":
+                presentQrScanner()
+
+            case "setOnDemand":
+                let enabled = (payload["enabled"] as? NSNumber)?.boolValue ?? false
+                TunnelManager.shared.setOnDemandPreferred(enabled)
+
+            case "getOnDemandAsync":
+                resolveAsync(reqId: reqId, data: ["ok": true, "enabled": TunnelManager.shared.isOnDemandPreferred])
+
             case "httpFetchAsync":
                 handleHttpFetch(payload: payload, reqId: reqId)
 
@@ -221,6 +232,28 @@ struct WebBridgeView: UIViewRepresentable {
                 if !reqId.isEmpty {
                     resolveAsync(reqId: reqId, data: ["ok": false, "error": "Unsupported method: \(method)"])
                 }
+            }
+        }
+
+        private func presentQrScanner() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                let rootVc = UIApplication.shared.connectedScenes
+                    .compactMap { $0 as? UIWindowScene }
+                    .flatMap { $0.windows }
+                    .first { $0.isKeyWindow }?
+                    .rootViewController
+                var topVc = rootVc
+                while let presented = topVc?.presentedViewController {
+                    topVc = presented
+                }
+                guard let presenter = topVc else { return }
+                let scanner = QrScannerViewController()
+                scanner.modalPresentationStyle = .fullScreen
+                scanner.onScanned = { [weak self] code in
+                    self?.dispatchStringEvent("omni-incoming-import", detail: code)
+                }
+                presenter.present(scanner, animated: true)
             }
         }
 
@@ -451,6 +484,116 @@ struct WebBridgeView: UIViewRepresentable {
                     "window.dispatchEvent(new CustomEvent('\(name)', { detail: \(jsonStr) }));"
                 )
             }
+        }
+    }
+}
+
+/// iOS 原生摄像头二维码扫描器（用于导入节点、订阅链接及六端同步配对码）
+final class QrScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+    var onScanned: ((String) -> Void)?
+
+    private var captureSession: AVCaptureSession?
+    private var previewLayer: AVCaptureVideoPreviewLayer?
+    private var didEmit = false
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        setupCamera()
+        setupOverlay()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        previewLayer?.frame = view.bounds
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if captureSession?.isRunning == true {
+            captureSession?.stopRunning()
+        }
+    }
+
+    private func setupCamera() {
+        let session = AVCaptureSession()
+        guard let device = AVCaptureDevice.default(for: .video),
+              let input = try? AVCaptureDeviceInput(device: device),
+              session.canAddInput(input) else {
+            return
+        }
+        session.addInput(input)
+
+        let output = AVCaptureMetadataOutput()
+        if session.canAddOutput(output) {
+            session.addOutput(output)
+            output.setMetadataObjectsDelegate(self, queue: DispatchQueue.main)
+            output.metadataObjectTypes = [.qr]
+        }
+
+        let layer = AVCaptureVideoPreviewLayer(session: session)
+        layer.frame = view.bounds
+        layer.videoGravity = .resizeAspectFill
+        view.layer.addSublayer(layer)
+
+        self.captureSession = session
+        self.previewLayer = layer
+        DispatchQueue.global(qos: .userInitiated).async {
+            session.startRunning()
+        }
+    }
+
+    private func setupOverlay() {
+        let titleLabel = UILabel()
+        titleLabel.text = "对准节点 / 订阅 / 同步二维码"
+        titleLabel.textColor = .white
+        titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
+        titleLabel.textAlignment = .center
+        titleLabel.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        titleLabel.layer.cornerRadius = 12
+        titleLabel.clipsToBounds = true
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let closeBtn = UIButton(type: .system)
+        closeBtn.setTitle("关闭", for: .normal)
+        closeBtn.setTitleColor(.white, for: .normal)
+        closeBtn.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+        closeBtn.backgroundColor = UIColor.black.withAlphaComponent(0.6)
+        closeBtn.layer.cornerRadius = 18
+        closeBtn.contentEdgeInsets = UIEdgeInsets(top: 8, left: 18, bottom: 8, right: 18)
+        closeBtn.addTarget(self, action: #selector(handleClose), for: .touchUpInside)
+        closeBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        view.addSubview(titleLabel)
+        view.addSubview(closeBtn)
+        NSLayoutConstraint.activate([
+            titleLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 20),
+            titleLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            titleLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 240),
+            titleLabel.heightAnchor.constraint(equalToConstant: 36),
+            closeBtn.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -28),
+            closeBtn.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+        ])
+    }
+
+    @objc private func handleClose() {
+        captureSession?.stopRunning()
+        dismiss(animated: true)
+    }
+
+    func metadataOutput(
+        _ output: AVCaptureMetadataOutput,
+        didOutput metadataObjects: [AVMetadataObject],
+        from connection: AVCaptureConnection
+    ) {
+        guard !didEmit,
+              let obj = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
+              let value = obj.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !value.isEmpty else { return }
+        didEmit = true
+        captureSession?.stopRunning()
+        dismiss(animated: true) { [weak self] in
+            self?.onScanned?(value)
         }
     }
 }

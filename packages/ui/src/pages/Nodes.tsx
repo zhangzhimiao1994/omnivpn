@@ -108,6 +108,7 @@ export const Nodes: React.FC<Props> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<'default' | 'score' | 'latency' | 'region' | 'name'>('default');
+  const [nodeFilter, setNodeFilter] = useState<'all' | 'alive' | 'ai' | 'streaming'>('all');
   const [activeGroup, setActiveGroup] = useState('ALL');
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [showImport, setShowImport] = useState(false);
@@ -116,6 +117,8 @@ export const Nodes: React.FC<Props> = ({
   const [subUrl, setSubUrl] = useState('');
   const [subName, setSubName] = useState('');
   const [testing, setTesting] = useState(false);
+  const [testProgress, setTestProgress] = useState<{ done: number; total: number } | null>(null);
+  const [confirmCleanDead, setConfirmCleanDead] = useState(false);
   const [importing, setImporting] = useState(false);
   const [refreshingSubId, setRefreshingSubId] = useState<string | null>(null);
   const [probingNodeId, setProbingNodeId] = useState<string | null>(null);
@@ -164,9 +167,41 @@ export const Nodes: React.FC<Props> = ({
     return Array.from(counts.entries());
   }, [state.nodes]);
 
+  const isAiNode = (n: UnifiedNode) => {
+    const services = n.metrics?.unlockedServices || [];
+    const details = n.metrics?.unlockDetails || [];
+    return (
+      services.some((t) => /ChatGPT|Claude|Gemini|Grok|OpenAI/i.test(t)) ||
+      details.some((d) => (d.status === 'full' || d.status === 'partial') && ['claude', 'chatgpt', 'gemini', 'grok'].includes(d.id))
+    );
+  };
+
+  const isStreamingNode = (n: UnifiedNode) => {
+    const services = n.metrics?.unlockedServices || [];
+    const details = n.metrics?.unlockDetails || [];
+    return (
+      services.some((t) => /Netflix|YouTube|Disney|TikTok/i.test(t)) ||
+      details.some((d) => (d.status === 'full' || d.status === 'partial') && ['netflix', 'youtube', 'tiktok'].includes(d.id))
+    );
+  };
+
+  const filterStats = useMemo(() => {
+    const base = state.nodes.filter((n) => activeGroup === 'ALL' || (n.groupName || 'Default') === activeGroup);
+    return {
+      all: base.length,
+      alive: base.filter((n) => (n.metrics?.latencyMs ?? 0) > 0).length,
+      ai: base.filter(isAiNode).length,
+      streaming: base.filter(isStreamingNode).length,
+      dead: state.nodes.filter((n) => n.metrics?.latencyMs !== undefined && n.metrics.latencyMs < 0).length,
+    };
+  }, [state.nodes, activeGroup]);
+
   const filteredNodes = useMemo(() => {
     const list = state.nodes.filter((n) => {
       if (activeGroup !== 'ALL' && (n.groupName || 'Default') !== activeGroup) return false;
+      if (nodeFilter === 'alive' && !((n.metrics?.latencyMs ?? 0) > 0)) return false;
+      if (nodeFilter === 'ai' && !isAiNode(n)) return false;
+      if (nodeFilter === 'streaming' && !isStreamingNode(n)) return false;
       if (search.trim()) {
         const q = search.toLowerCase();
         return (
@@ -192,7 +227,7 @@ export const Nodes: React.FC<Props> = ({
       return [...list].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
     }
     return list;
-  }, [state.nodes, activeGroup, search, sortBy]);
+  }, [state.nodes, activeGroup, nodeFilter, search, sortBy]);
 
   const handleClipboardImport = async () => {
     setShowAddMenu(false);
@@ -329,13 +364,15 @@ export const Nodes: React.FC<Props> = ({
                     setShowAddMenu(false);
                     if (window.omniAndroidBridge) {
                       window.omniAndroidBridge.invoke('scanQrCode', '{}');
+                    } else if (window.webkit?.messageHandlers?.omniIosBridge) {
+                      window.webkit.messageHandlers.omniIosBridge.postMessage({ method: 'scanQrCode', payload: {} });
                     } else {
                       qrInputRef.current?.click();
                     }
                   }}
                   className="w-full flex items-center gap-2.5 px-4 py-2 hover:bg-slate-800 text-left"
                 >
-                  <QrCode className="w-4 h-4 text-cyan-400" /> {window.omniAndroidBridge ? '摄像头扫一扫' : '识别二维码图片'}
+                  <QrCode className="w-4 h-4 text-cyan-400" /> {window.omniAndroidBridge || window.webkit?.messageHandlers?.omniIosBridge ? '摄像头扫一扫' : '识别二维码图片'}
                 </button>
                 <button
                   onClick={handleClipboardImport}
@@ -401,11 +438,36 @@ export const Nodes: React.FC<Props> = ({
 
           <button
             disabled={testing || state.nodes.length === 0}
-            onClick={async () => { setTesting(true); try { await onTestAll(); } finally { setTesting(false); } }}
+            onClick={async () => {
+              setTesting(true);
+              const total = filteredNodes.length || state.nodes.length;
+              setTestProgress({ done: 0, total });
+              try {
+                if (filteredNodes.length > 0 && filteredNodes.length <= 24) {
+                  let done = 0;
+                  for (const n of filteredNodes) {
+                    try { await onTestOne(n.id); } catch { /* ignore */ }
+                    done++;
+                    setTestProgress({ done, total });
+                  }
+                } else {
+                  await onTestAll();
+                }
+              } finally {
+                setTesting(false);
+                setTestProgress(null);
+              }
+            }}
             className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs px-3.5 py-2 rounded-xl transition"
           >
             <Gauge className={`w-4 h-4 text-emerald-400 ${testing ? 'animate-spin' : ''}`} />
-            {testing ? '外网真测速中...' : state.status.connected ? '批量外网真测速' : '批量测速'}
+            {testing
+              ? testProgress
+                ? `测速中 ${testProgress.done}/${testProgress.total}`
+                : '外网真测速中...'
+              : state.status.connected
+                ? '批量外网真测速'
+                : '批量测速'}
           </button>
           <button
             onClick={async () => setExportPreview(await onExport('clash-yaml'))}
@@ -561,12 +623,62 @@ export const Nodes: React.FC<Props> = ({
           <option value="region">按地区分组</option>
           <option value="name">按名称排序</option>
         </select>
-        <button
-          onClick={onCleanDeadNodes}
-          className="flex items-center gap-1 bg-slate-900 border border-slate-800 hover:border-rose-500/50 text-slate-300 hover:text-rose-300 text-xs px-3 py-2 rounded-xl"
-        >
-          <Trash2 className="w-3.5 h-3.5" /> 清理超时节点
-        </button>
+        {confirmCleanDead ? (
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={async () => {
+                setConfirmCleanDead(false);
+                await onCleanDeadNodes();
+              }}
+              className="bg-rose-500 hover:bg-rose-400 text-slate-950 font-semibold text-xs px-3 py-2 rounded-xl"
+            >
+              确认清理 ({filterStats.dead})
+            </button>
+            <button
+              onClick={() => setConfirmCleanDead(false)}
+              className="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs px-2.5 py-2 rounded-xl"
+            >
+              取消
+            </button>
+          </div>
+        ) : (
+          <button
+            onClick={() => {
+              if (filterStats.dead === 0) {
+                void onCleanDeadNodes();
+              } else {
+                setConfirmCleanDead(true);
+              }
+            }}
+            className="flex items-center gap-1 bg-slate-900 border border-slate-800 hover:border-rose-500/50 text-slate-300 hover:text-rose-300 text-xs px-3 py-2 rounded-xl"
+          >
+            <Trash2 className="w-3.5 h-3.5" /> 清理超时节点{filterStats.dead > 0 ? ` (${filterStats.dead})` : ''}
+          </button>
+        )}
+      </div>
+
+      {/* 可用性与解锁快捷筛选胶囊 */}
+      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        {(
+          [
+            { id: 'all', label: `全部 (${filterStats.all})` },
+            { id: 'alive', label: `仅可用 (${filterStats.alive})` },
+            { id: 'ai', label: `AI 可用 (${filterStats.ai})` },
+            { id: 'streaming', label: `流媒体解锁 (${filterStats.streaming})` },
+          ] as const
+        ).map((pill) => (
+          <button
+            key={pill.id}
+            onClick={() => setNodeFilter(pill.id)}
+            className={`px-3 py-1 rounded-full border transition ${
+              nodeFilter === pill.id
+                ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-300 font-semibold'
+                : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            {pill.label}
+          </button>
+        ))}
       </div>
 
       {/* 节点卡片网格 */}

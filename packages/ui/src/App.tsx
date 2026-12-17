@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { decodeSyncPairingUri } from '@omnivpn/core';
 import type { AiSuggestedAction, AppStateSnapshot, AppUpdateInfo, RoutingRule, UpdateDownloadProgress } from '@omnivpn/core';
-import { getBridge, getInitialStateSync } from './bridge/client';
+import { androidAsyncInvoke, getBridge, getInitialStateSync } from './bridge/client';
 import { NotificationCenter, type AppNotification } from './components/NotificationCenter';
 import type { TrafficPoint } from './components/TrafficChart';
 import { AiAssistant } from './pages/AiAssistant';
@@ -296,12 +296,75 @@ export const App: React.FC = () => {
       }).catch(() => {});
     }, 8000);
 
+    // 移动端专属：订阅到期自动刷新 + 节点故障自动秒切（桌面端由 Electron main.ts 后台执行）
+    const isMobileRuntime = Boolean(window.omniAndroidBridge || window.webkit?.messageHandlers?.omniIosBridge);
+    let mobileSubBootTimer: ReturnType<typeof setTimeout> | null = null;
+    let mobileSubInterval: ReturnType<typeof setInterval> | null = null;
+    let mobileFailoverTimer: ReturnType<typeof setInterval> | null = null;
+    let consecutiveFailCount = 0;
+
+    if (isMobileRuntime) {
+      const checkMobileDueSubs = async () => {
+        try {
+          const snap = await bridge.getState();
+          const now = Date.now();
+          for (const sub of snap.subscriptions || []) {
+            if (!sub.enabled || !sub.url || !sub.autoUpdateHours || sub.autoUpdateHours <= 0) continue;
+            const dueAt = (sub.lastUpdatedAt || 0) + sub.autoUpdateHours * 3600_000;
+            if (now >= dueAt) {
+              const res = await bridge.refreshSubscription(sub.id);
+              pushNotification(`订阅「${sub.name}」已后台自动更新（${res.nodes.length} 节点）`, {
+                level: 'success',
+                category: '节点订阅',
+              });
+              await refreshState().catch(() => {});
+            }
+          }
+        } catch { /* ignore */ }
+      };
+      mobileSubBootTimer = setTimeout(() => { void checkMobileDueSubs(); }, 20000);
+      mobileSubInterval = setInterval(() => { void checkMobileDueSubs(); }, 15 * 60_000);
+
+      mobileFailoverTimer = setInterval(async () => {
+        try {
+          const snap = await bridge.getState();
+          const fo = snap.settings.failover;
+          if (!fo?.enabled || !snap.status.connected || !snap.status.activeNodeId || snap.status.activeChainId) {
+            consecutiveFailCount = 0;
+            return;
+          }
+          const probe = await bridge.checkConnectivity();
+          if (probe.ok) {
+            consecutiveFailCount = 0;
+            return;
+          }
+          consecutiveFailCount++;
+          const threshold = Math.max(2, fo.failureThreshold || 2);
+          if (consecutiveFailCount < threshold) return;
+          consecutiveFailCount = 0;
+
+          const candidates = snap.nodes
+            .filter((n) => n.id !== snap.status.activeNodeId && (n.metrics?.latencyMs ?? 0) > 0)
+            .sort((a, b) => (a.metrics?.latencyMs ?? 99999) - (b.metrics?.latencyMs ?? 99999));
+          const fallback = candidates[0] || snap.nodes.find((n) => n.id !== snap.status.activeNodeId);
+          if (fallback) {
+            await bridge.selectNode(fallback.id);
+            await refreshState().catch(() => {});
+            showToast(`故障自愈：当前节点超时，已自动切换至 ${fallback.name}`);
+          }
+        } catch { /* ignore */ }
+      }, 45000);
+    }
+
     const timer = setInterval(() => {
       refreshState().catch(() => {});
       bridge.getRecentLogs().then(setLogs).catch(() => {});
     }, 2500);
     return () => {
       clearTimeout(updateTimer);
+      if (mobileSubBootTimer) clearTimeout(mobileSubBootTimer);
+      if (mobileSubInterval) clearInterval(mobileSubInterval);
+      if (mobileFailoverTimer) clearInterval(mobileFailoverTimer);
       clearInterval(timer);
       window.removeEventListener('omni-incoming-import', onIncomingImport);
       window.removeEventListener('omni-update-error', onUpdateErr);
@@ -477,6 +540,65 @@ export const App: React.FC = () => {
               await refreshState();
               showToast(v ? '已开启微信/国内主流 App 内核级直连绕过' : '已关闭国内 App 自动绕过');
             }}
+            onSelectNode={async (id) => {
+              await bridge.selectNode(id);
+              await refreshState();
+              const target = state.nodes.find((n) => n.id === id);
+              showToast(target ? `已切换节点：${target.name}` : '已切换活跃节点');
+            }}
+            onPickFastestNode={async () => {
+              let snap = await bridge.getState();
+              let alive = snap.nodes
+                .filter((n) => (n.metrics?.latencyMs ?? 0) > 0)
+                .sort((a, b) => (a.metrics?.latencyMs ?? 99999) - (b.metrics?.latencyMs ?? 99999));
+              if (alive.length === 0 && snap.nodes.length > 0) {
+                showToast('尚未测速，正在自动批量测速以挑选最快节点...');
+                await bridge.testAllNodes();
+                snap = await bridge.getState();
+                alive = snap.nodes
+                  .filter((n) => (n.metrics?.latencyMs ?? 0) > 0)
+                  .sort((a, b) => (a.metrics?.latencyMs ?? 99999) - (b.metrics?.latencyMs ?? 99999));
+              }
+              const fastest = alive[0];
+              if (!fastest) {
+                showToast('未找到可用节点，请检查网络或刷新订阅');
+                return;
+              }
+              await bridge.selectNode(fastest.id);
+              await refreshState();
+              showToast(`已切换至最快节点：${fastest.name} (${fastest.metrics?.latencyMs} ms)`);
+            }}
+            onQuickClipboardImport={async () => {
+              try {
+                let txt = '';
+                if (window.omniAndroidBridge) {
+                  const res = JSON.parse(window.omniAndroidBridge.invoke('readClipboard', '{}')) as { text?: string };
+                  txt = res.text || '';
+                } else if (window.webkit?.messageHandlers?.omniIosBridge) {
+                  const res = await androidAsyncInvoke<{ text?: string }>('readClipboardAsync', {}, 4000);
+                  txt = res.text || '';
+                } else {
+                  txt = await navigator.clipboard.readText();
+                }
+                if (txt.trim()) {
+                  await handleIncomingText(txt.trim());
+                } else {
+                  setTab('nodes');
+                  showToast('剪贴板为空，请前往「配置与节点」导入');
+                }
+              } catch {
+                setTab('nodes');
+              }
+            }}
+            onQuickQrScan={() => {
+              if (window.omniAndroidBridge) {
+                window.omniAndroidBridge.invoke('scanQrCode', '{}');
+              } else if (window.webkit?.messageHandlers?.omniIosBridge) {
+                window.webkit.messageHandlers.omniIosBridge.postMessage({ method: 'scanQrCode', payload: {} });
+              } else {
+                setTab('nodes');
+              }
+            }}
             onSyncPull={async () => {
               try {
                 const res = await bridge.syncPull();
@@ -589,6 +711,13 @@ export const App: React.FC = () => {
             onToggleMitm={async (en) => { const st = await bridge.toggleMitm(en); showToast(st.running ? `MITM 解密代理已启动 (127.0.0.1:${st.port})` : 'MITM 解密代理已停止'); return st; }}
             onGenerateMitmCa={async () => { const st = await bridge.generateMitmCa(); showToast('已生成本地 MITM Root CA 证书'); return st; }}
             onExportMitmCaPem={() => bridge.exportMitmCaPem()}
+            onReconnectNow={async () => {
+              if (state.status.connected) {
+                await bridge.connect();
+                await refreshState();
+                showToast('已重载隧道，最新分流与绕过设置已生效');
+              }
+            }}
           />
         )}
 
@@ -730,12 +859,21 @@ export const App: React.FC = () => {
         {tab === 'settings' && (
           <Settings
             settings={state.settings}
+            platform={state.status.platform}
             updateInfo={updateInfo}
             updateProgress={updateProgress}
             updateError={updateError}
             checkingUpdate={checkingUpdate}
             installingUpdate={installingUpdate}
-            onSave={async (s) => { await bridge.saveSettings(s); await refreshState(); }}
+            onSave={async (s) => {
+              await bridge.saveSettings(s);
+              if (window.omniAndroidBridge) {
+                try {
+                  window.omniAndroidBridge.invoke('setAutoStartPref', JSON.stringify({ enabled: Boolean(s.autoStart) }));
+                } catch { /* ignore */ }
+              }
+              await refreshState();
+            }}
             onExportBackup={() => bridge.exportFullBackup()}
             onImportBackup={async (json) => { await bridge.importFullBackup(json); await refreshState(); showToast('全量配置备份已恢复'); }}
             onCheckUpdate={async () => {

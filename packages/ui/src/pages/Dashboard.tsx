@@ -8,12 +8,14 @@ import {
   BatteryCharging,
   Bell,
   Bot,
+  ClipboardPaste,
   Cloud,
   Cpu,
   Gauge,
   Globe,
   Layers,
   Power,
+  QrCode,
   RefreshCw,
   Shield,
   ShieldCheck,
@@ -21,7 +23,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { AppStateSnapshot, ExternalBenchmarkResult } from '@omnivpn/core';
-import { formatBytes } from '../bridge/client';
+import { androidAsyncInvoke, formatBytes } from '../bridge/client';
 import { TrafficChart, type TrafficPoint } from '../components/TrafficChart';
 
 interface Props {
@@ -34,6 +36,10 @@ interface Props {
   onToggleSystemProxy: (v: boolean) => void;
   onToggleTun: (v: boolean) => void;
   onToggleBypassChinaApps?: (v: boolean) => void;
+  onSelectNode?: (id: string) => Promise<void> | void;
+  onPickFastestNode?: () => Promise<void>;
+  onQuickClipboardImport?: () => Promise<void>;
+  onQuickQrScan?: () => void;
   onSyncPull: () => void;
   onRunBenchmark: () => Promise<ExternalBenchmarkResult>;
   onNavigate: (tab: string) => void;
@@ -49,6 +55,10 @@ export const Dashboard: React.FC<Props> = ({
   onToggleSystemProxy,
   onToggleTun,
   onToggleBypassChinaApps,
+  onSelectNode,
+  onPickFastestNode,
+  onQuickClipboardImport,
+  onQuickQrScan,
   onSyncPull,
   onRunBenchmark,
   onNavigate,
@@ -58,14 +68,36 @@ export const Dashboard: React.FC<Props> = ({
   const activeChain = chains.find((c) => c.id === status.activeChainId);
   const [benchmark, setBenchmark] = useState<ExternalBenchmarkResult | null>(null);
   const [benching, setBenching] = useState(false);
+  const [pickingFastest, setPickingFastest] = useState(false);
   const [floatingOn, setFloatingOn] = useState(false);
   const [batteryWhitelisted, setBatteryWhitelisted] = useState(false);
   const [notifEnabled, setNotifEnabled] = useState(true);
+  const [iosOnDemand, setIosOnDemand] = useState(false);
   const [androidTip, setAndroidTip] = useState<string | null>(null);
 
   const isDesktop = status.platform === 'windows' || status.platform === 'macos' || status.platform === 'linux';
   const isAndroid = status.platform === 'android';
+  const isIos = status.platform === 'ios' || (typeof window !== 'undefined' && Boolean(window.webkit?.messageHandlers?.omniIosBridge));
   const showProxyOffWarning = isDesktop && status.connected && !status.systemProxy && !status.tunMode;
+
+  useEffect(() => {
+    if (!isIos || typeof window === 'undefined' || !window.webkit?.messageHandlers?.omniIosBridge) return;
+    androidAsyncInvoke<{ ok?: boolean; enabled?: boolean }>('getOnDemandAsync', {}, 4000)
+      .then((r) => {
+        if (typeof r?.enabled === 'boolean') setIosOnDemand(r.enabled);
+      })
+      .catch(() => {});
+  }, [isIos]);
+
+  const handleToggleIosOnDemand = () => {
+    const next = !iosOnDemand;
+    setIosOnDemand(next);
+    window.webkit?.messageHandlers?.omniIosBridge?.postMessage({
+      method: 'setOnDemand',
+      payload: { enabled: next },
+    });
+    setAndroidTip(next ? '已开启 iOS 锁屏/切网按需自动保活（手动断开时会自动关闭）' : '已关闭 iOS 按需自动保活');
+  };
 
   useEffect(() => {
     if (!isAndroid || !window.omniAndroidBridge) return;
@@ -153,8 +185,75 @@ export const Dashboard: React.FC<Props> = ({
                 ? `当前链式代理：${activeChain.name}（${activeChain.hopNodeIds.length} 跳中转）`
                 : activeNode
                   ? `当前节点：${activeNode.emoji || '🌐'} ${activeNode.name} · ${activeNode.protocol.toUpperCase()}${activeNode.metrics?.latencyMs !== undefined ? (activeNode.metrics.latencyMs > 0 ? ` · ${activeNode.metrics.latencyMs} ms` : ' · 超时') : ''}`
-                  : '尚未导入节点，点击下方或前往「节点与订阅」粘贴任意格式链接'}
+                  : '尚未导入节点，点击下方快捷导入或前往「配置与节点」粘贴任意格式链接'}
             </p>
+            {nodes.length > 0 && !activeChain && (onSelectNode || onPickFastestNode) && (
+              <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 pt-1">
+                {onSelectNode && (
+                  <select
+                    value={activeNode?.id || ''}
+                    onChange={(e) => {
+                      if (e.target.value) void onSelectNode(e.target.value);
+                    }}
+                    aria-label="快捷切换节点"
+                    className="max-w-full sm:max-w-[300px] bg-slate-950/80 border border-slate-700/80 rounded-xl px-3 py-1.5 text-xs text-slate-200"
+                  >
+                    {nodes.map((n) => {
+                      const latText =
+                        n.metrics?.latencyMs === undefined
+                          ? ''
+                          : n.metrics.latencyMs > 0
+                            ? ` (${n.metrics.latencyMs}ms)`
+                            : ' (超时)';
+                      return (
+                        <option key={n.id} value={n.id}>
+                          {`${n.emoji || '🌐'} ${n.name}${latText}`}
+                        </option>
+                      );
+                    })}
+                  </select>
+                )}
+                {onPickFastestNode && (
+                  <button
+                    disabled={pickingFastest || busy}
+                    onClick={async () => {
+                      setPickingFastest(true);
+                      try {
+                        await onPickFastestNode();
+                      } finally {
+                        setPickingFastest(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-300 font-medium disabled:opacity-50 transition"
+                  >
+                    <Zap className={`w-3.5 h-3.5 ${pickingFastest ? 'animate-pulse' : ''}`} />
+                    {pickingFastest ? '挑选中...' : '选最快节点'}
+                  </button>
+                )}
+              </div>
+            )}
+            {nodes.length === 0 && (onQuickClipboardImport || onQuickQrScan) && (
+              <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 pt-1">
+                {onQuickClipboardImport && (
+                  <button
+                    onClick={() => void onQuickClipboardImport()}
+                    className="inline-flex items-center gap-1.5 text-xs px-3.5 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold transition"
+                  >
+                    <ClipboardPaste className="w-3.5 h-3.5" />
+                    从剪贴板一键导入
+                  </button>
+                )}
+                {onQuickQrScan && (
+                  <button
+                    onClick={onQuickQrScan}
+                    className="inline-flex items-center gap-1.5 text-xs px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition"
+                  >
+                    <QrCode className="w-3.5 h-3.5 text-cyan-400" />
+                    {isAndroid || isIos ? '摄像头扫一扫' : '前往节点导入'}
+                  </button>
+                )}
+              </div>
+            )}
             {status.lastError && (
               <div className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2 mt-2 break-words">
                 {status.lastError.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '')}
@@ -271,6 +370,19 @@ export const Dashboard: React.FC<Props> = ({
                   {(settings.bypassChinaApps ?? true) ? '微信/国内直连：已开' : '微信/国内直连：已关'}
                 </button>
               </>
+            )}
+            {isIos && (
+              <button
+                onClick={handleToggleIosOnDemand}
+                className={`flex items-center gap-1.5 text-xs px-3 py-2 rounded-xl border transition ${
+                  iosOnDemand
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                    : 'bg-slate-950/60 border-slate-800 text-slate-300'
+                }`}
+              >
+                <Shield className="w-3.5 h-3.5" />
+                {iosOnDemand ? '锁屏/切网保活：已开' : '锁屏/切网自动保活'}
+              </button>
             )}
             <button
               onClick={() => onNavigate('ai')}

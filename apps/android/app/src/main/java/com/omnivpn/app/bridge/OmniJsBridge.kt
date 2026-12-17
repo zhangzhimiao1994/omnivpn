@@ -371,6 +371,12 @@ class OmniJsBridge(
                 """{"ok":true}"""
             }
 
+            "setAutoStartPref" -> {
+                val enabled = payload.optBoolean("enabled", false)
+                OmniVpnService.setAutoStartEnabled(activity.applicationContext, enabled)
+                """{"ok":true}"""
+            }
+
             "getTrafficStats" -> {
                 AndroidCoreEngine.getTrafficStats().toString()
             }

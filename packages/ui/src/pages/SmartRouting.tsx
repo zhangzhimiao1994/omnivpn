@@ -34,6 +34,7 @@ interface Props {
   onToggleMitm: (enabled: boolean) => Promise<MitmStatus>;
   onGenerateMitmCa: () => Promise<MitmStatus>;
   onExportMitmCaPem: () => Promise<string>;
+  onReconnectNow?: () => Promise<void>;
 }
 
 export const SmartRouting: React.FC<Props> = ({
@@ -47,6 +48,7 @@ export const SmartRouting: React.FC<Props> = ({
   onToggleMitm,
   onGenerateMitmCa,
   onExportMitmCaPem,
+  onReconnectNow,
 }) => {
   const [ruleType, setRuleType] = useState<RuleMatchType>('DOMAIN-SUFFIX');
   const [ruleValue, setRuleValue] = useState('');
@@ -768,8 +770,19 @@ export const SmartRouting: React.FC<Props> = ({
           </div>
 
           {perAppNotice && (
-            <div className="text-[11px] text-cyan-300 bg-cyan-500/10 border border-cyan-500/30 rounded-xl px-3 py-2">
-              {perAppNotice}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-cyan-300 bg-cyan-500/10 border border-cyan-500/30 rounded-xl px-3 py-2">
+              <span>{perAppNotice}</span>
+              {state.status.connected && onReconnectNow && (
+                <button
+                  onClick={async () => {
+                    await onReconnectNow();
+                    setPerAppNotice('隧道已重载，最新分应用绕过规则已立即生效');
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-cyan-500 text-slate-950 font-semibold shrink-0"
+                >
+                  立即重载生效
+                </button>
+              )}
             </div>
           )}
 

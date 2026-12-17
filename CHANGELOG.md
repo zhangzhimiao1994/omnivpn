@@ -2,6 +2,17 @@
 
 版本号遵循 [Semantic Versioning](https://semver.org/)。
 
+## [v1.0.14] - 2026-12-17
+
+### 全端可用性与稳定性深度升级（Android 切网不断流/开机自启、iOS 原生扫码/On-Demand 保活、六端快捷交互与 CI 提速）
+- **Android 切网不断流、防僵尸隧道与开机自启**：`OmniVpnService` 接入 `ConnectivityManager.NetworkCallback` 自动刷新 Wi-Fi/5G 底层路由，覆写 `onRevoke()` 在系统或第三方 VPN 接管时立即清理内核与通知栏；新增 `OmniBootReceiver` 与设置页「开机自动启动」联动，重启手机后按需静默恢复上次连接。
+- **iOS 原生摄像头扫码、On-Demand 按需保活与 TestFlight 更新引导**：`WebBridgeView.swift` 新增 `AVCaptureSession` 原生二维码扫描（支持节点/订阅/六端同步配对码），`TunnelManager.swift` 新增 `NEOnDemandRuleConnect` 锁屏/切网保活开关（手动断开前自动先关 On-Demand 避免自动重启）；设置页识别 iOS 自动提供一键打开 TestFlight 更新入口。
+- **六端共享 UI 与移动端自动巡检升级**：
+  - 总览页新增快捷节点切换下拉、一键「⚡ 选最快节点」与空节点快捷导入（剪贴板/扫码）；智能分流修改分应用绕过后支持一键「立即重载生效」。
+  - 节点页新增「全部 / 仅可用 / AI 可用 / 流媒体解锁」快捷筛选胶囊、批量测速实时进度（`X/Y`）以及清理超时节点防误删二次确认。
+  - 移动端补齐订阅到期后台自动刷新与连续超时故障自动切节点自愈。
+- **CI 发版提速**：`release.yml` 将 macOS `arm64` / `x64` 双架构 `notarytool wait` 改为后台并行等待，发版耗时显著缩短。
+
 ## [v1.0.13] - 2026-12-17
 
 ### Android 完整读取已安装应用列表（国产 ROM 隐私权限适配）与智能分流防呆升级

@@ -186,17 +186,31 @@ jobs:
                 SUB_IDS+=("$SUB_ID")
               done
 
+              WAIT_PIDS=()
+              WAIT_FILES=()
               for i in "${!DMG_LIST[@]}"; do
                 dmg="${DMG_LIST[$i]}"
                 sid="${SUB_IDS[$i]}"
-                echo "等待公证结果 ($dmg, id=$sid, 最长 15 分钟)..."
                 WAIT_JSON="${RUNNER_TEMP}/wait-$(basename "$dmg").json"
-                if xcrun notarytool wait "$sid" \
-                  --key "$KEY_PATH" \
-                  --key-id "${ASC_KEY_ID}" \
-                  --issuer "${ASC_ISSUER_ID}" \
-                  --timeout 15m \
-                  --output-format json > "$WAIT_JSON"; then
+                WAIT_FILES+=("$WAIT_JSON")
+                echo "并行等待公证结果 ($dmg, id=$sid, 最长 15 分钟)..."
+                (
+                  xcrun notarytool wait "$sid" \
+                    --key "$KEY_PATH" \
+                    --key-id "${ASC_KEY_ID}" \
+                    --issuer "${ASC_ISSUER_ID}" \
+                    --timeout 15m \
+                    --output-format json > "$WAIT_JSON"
+                ) &
+                WAIT_PIDS+=("$!")
+              done
+
+              for i in "${!DMG_LIST[@]}"; do
+                dmg="${DMG_LIST[$i]}"
+                sid="${SUB_IDS[$i]}"
+                pid="${WAIT_PIDS[$i]}"
+                WAIT_JSON="${WAIT_FILES[$i]}"
+                if wait "$pid"; then
                   cat "$WAIT_JSON"
                   NOTARY_STATUS=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).status || "")' "$WAIT_JSON")
                   if [ "$NOTARY_STATUS" = "Accepted" ]; then
@@ -214,7 +228,7 @@ jobs:
                     echo "WARN: 公证状态=${NOTARY_STATUS} (id=$sid)，保留官方 Developer ID 签名包继续发布。"
                   fi
                 else
-                  echo "WARN: 苹果公证排队超时（首次公证可能耗时较长，id=$sid），保留官方 Developer ID 签名包继续发布。"
+                  echo "WARN: 苹果公证排队超时（id=$sid），保留官方 Developer ID 签名包继续发布。"
                 fi
               done
             else

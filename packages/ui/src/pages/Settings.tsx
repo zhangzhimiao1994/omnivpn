@@ -9,6 +9,7 @@ import { formatBytes } from '../bridge/client';
 
 interface Props {
   settings: AppSettings;
+  platform?: string;
   updateInfo: AppUpdateInfo | null;
   updateProgress: UpdateDownloadProgress | null;
   updateError?: string | null;
@@ -26,6 +27,7 @@ interface Props {
 
 export const Settings: React.FC<Props> = ({
   settings,
+  platform,
   updateInfo,
   updateProgress,
   updateError,
@@ -47,6 +49,8 @@ export const Settings: React.FC<Props> = ({
   const [testingAi, setTestingAi] = useState(false);
   const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const backupRef = useRef<HTMLInputElement | null>(null);
+  const isIos = platform === 'ios' || (typeof window !== 'undefined' && Boolean(window.webkit?.messageHandlers?.omniIosBridge));
+  const isAndroid = platform === 'android' || (typeof window !== 'undefined' && Boolean(window.omniAndroidBridge));
 
   const handleAiModeChange = (mode: AiProviderMode) => {
     const preset = AI_PROVIDER_PRESETS.find((p) => p.id === mode);
@@ -353,7 +357,10 @@ export const Settings: React.FC<Props> = ({
             </select>
           </label>
           <label className="flex items-center justify-between bg-slate-950/60 border border-slate-800 rounded-xl px-3 py-2 cursor-pointer">
-            <span>开机自动启动</span>
+            <div>
+              <div>开机自动启动</div>
+              {isAndroid && <div className="text-[10px] text-slate-500">重启手机后自动静默恢复上次 VPN 连接</div>}
+            </div>
             <input type="checkbox" checked={settings.autoStart} onChange={(e) => onSave({ ...settings, autoStart: e.target.checked })} className="accent-cyan-400" />
           </label>
           <label className="flex items-center justify-between bg-slate-950/60 border border-slate-800 rounded-xl px-3 py-2 cursor-pointer">
@@ -496,7 +503,21 @@ export const Settings: React.FC<Props> = ({
               <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${checkingUpdate ? 'animate-spin' : ''}`} />
               {checkingUpdate ? '检查中...' : '立即检查更新'}
             </button>
-            {updateInfo?.hasUpdate && updateInfo.downloadUrl && (
+            {updateInfo?.hasUpdate && isIos && (
+              <button
+                onClick={() => {
+                  window.webkit?.messageHandlers?.omniIosBridge?.postMessage({
+                    method: 'openExternalUrl',
+                    payload: { url: 'itms-beta://' },
+                  });
+                }}
+                className="flex items-center gap-1.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold px-4 py-2 rounded-xl"
+              >
+                <Download className="w-3.5 h-3.5" />
+                打开 TestFlight 更新 v{updateInfo.latestVersion}
+              </button>
+            )}
+            {updateInfo?.hasUpdate && !isIos && updateInfo.downloadUrl && (
               <button
                 disabled={installingUpdate}
                 onClick={() => onInstallUpdate(updateInfo)}
