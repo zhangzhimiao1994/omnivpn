@@ -34,6 +34,7 @@ import org.json.JSONObject
 class MainActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_AUTO_CONNECT_LAST = "auto_connect_last"
+        private const val PERM_GET_INSTALLED_APPS = "com.android.permission.GET_INSTALLED_APPS"
     }
 
     private lateinit var webView: WebView
@@ -72,6 +73,59 @@ class MainActivity : AppCompatActivity() {
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { /* 授权后下次连接或刷新通知栏即可显示常驻管理卡片 */ }
+
+    private val appListPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (::webView.isInitialized) {
+            val detail = JSONObject().put("granted", granted).toString()
+            webView.post {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('omni-applist-permission', { detail: $detail }));",
+                    null,
+                )
+            }
+        }
+    }
+
+    private fun openAppDetailsSettings() {
+        runCatching {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName"),
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        }
+    }
+
+    private fun requestAppListPermission(openSettingsFallback: Boolean): Boolean {
+        val permDefined = runCatching {
+            packageManager.getPermissionInfo(PERM_GET_INSTALLED_APPS, 0)
+            true
+        }.getOrDefault(false)
+
+        if (permDefined) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                PERM_GET_INSTALLED_APPS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                if (openSettingsFallback) openAppDetailsSettings()
+                return true
+            }
+            val canRequest = runCatching {
+                appListPermissionLauncher.launch(PERM_GET_INSTALLED_APPS)
+                true
+            }.getOrDefault(false)
+            if (canRequest) return true
+        }
+        if (openSettingsFallback || !permDefined) {
+            openAppDetailsSettings()
+        }
+        return false
+    }
 
     private fun ensureNotificationPermission(openSettingsIfDenied: Boolean = false): Boolean {
         val enabled = NotificationManagerCompat.from(this).areNotificationsEnabled()
@@ -190,6 +244,9 @@ class MainActivity : AppCompatActivity() {
             },
             onRequestNotificationPermission = {
                 ensureNotificationPermission(openSettingsIfDenied = true)
+            },
+            onRequestAppListPermission = { openSettings ->
+                requestAppListPermission(openSettings)
             },
         )
         webView.addJavascriptInterface(jsBridge, "omniAndroidBridge")

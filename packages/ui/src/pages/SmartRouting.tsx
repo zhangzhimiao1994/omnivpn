@@ -21,6 +21,7 @@ import {
   shouldScenarioRescue,
   simulateRouteDecision,
 } from '@omnivpn/core';
+import { androidAsyncInvoke } from '../bridge/client';
 
 interface Props {
   state: AppStateSnapshot;
@@ -57,9 +58,12 @@ export const SmartRouting: React.FC<Props> = ({
   const [mitmStatus, setMitmStatus] = useState<MitmStatus | null>(null);
   const [scriptName, setScriptName] = useState('自定义配置覆写');
   const [scriptCode, setScriptCode] = useState(DEFAULT_OVERRIDE_TEMPLATE);
-  const [installedApps, setInstalledApps] = useState<Array<{ packageName: string; label: string; isSystem: boolean }>>([]);
+  const [installedApps, setInstalledApps] = useState<Array<{ packageName: string; label: string; isSystem: boolean; hasLauncher?: boolean }>>([]);
   const [appSearch, setAppSearch] = useState('');
-  const [showSystemApps, setShowSystemApps] = useState(false);
+  const [appFilterTab, setAppFilterTab] = useState<'user' | 'selected' | 'all'>('user');
+  const [appPermissionRestricted, setAppPermissionRestricted] = useState(false);
+  const [appsLoadedOnce, setAppsLoadedOnce] = useState(false);
+  const [perAppNotice, setPerAppNotice] = useState<string | null>(null);
   const [loadingApps, setLoadingApps] = useState(false);
   const [testTarget, setTestTarget] = useState('weixin.qq.com');
 
@@ -76,39 +80,80 @@ export const SmartRouting: React.FC<Props> = ({
   const splitMode = state.settings.scenarioSplitMode || 'smart-rescue';
   const activeNode = state.nodes.find((n) => n.id === state.status.activeNodeId) || state.nodes[0];
 
-  useEffect(() => {
-    onGetMitmStatus().then(setMitmStatus).catch(() => {});
-  }, []);
-
-  const loadAndroidApps = () => {
-    if (!window.omniAndroidBridge) return;
+  const loadAndroidApps = async () => {
+    if (typeof window === 'undefined' || !window.omniAndroidBridge) return;
     setLoadingApps(true);
     try {
-      const r = JSON.parse(window.omniAndroidBridge.invoke('listInstalledApps', '{}')) as {
+      type AppsResp = {
         ok?: boolean;
-        apps?: Array<{ packageName: string; label: string; isSystem: boolean }>;
+        apps?: Array<{ packageName: string; label: string; isSystem: boolean; hasLauncher?: boolean }>;
+        permissionRestricted?: boolean;
       };
-      if (r.ok && Array.isArray(r.apps)) setInstalledApps(r.apps);
-    } catch { /* ignore */ } finally {
+      let r = await androidAsyncInvoke<AppsResp>('listInstalledAppsAsync', {}, 15000);
+      if (!r?.ok || !Array.isArray(r.apps)) {
+        r = JSON.parse(window.omniAndroidBridge.invoke('listInstalledApps', '{}')) as AppsResp;
+      }
+      if (r?.ok && Array.isArray(r.apps)) {
+        setInstalledApps(r.apps);
+        const userCount = r.apps.filter((a) => !a.isSystem).length;
+        setAppPermissionRestricted(Boolean(r.permissionRestricted) || userCount <= 1);
+      } else {
+        setAppPermissionRestricted(true);
+      }
+    } catch {
+      setAppPermissionRestricted(true);
+    } finally {
+      setAppsLoadedOnce(true);
       setLoadingApps(false);
     }
   };
+
+  useEffect(() => {
+    onGetMitmStatus().then(setMitmStatus).catch(() => {});
+    if (typeof window !== 'undefined' && window.omniAndroidBridge) {
+      void loadAndroidApps();
+      const onRefresh = () => {
+        void loadAndroidApps();
+      };
+      window.addEventListener('omni-applist-permission', onRefresh);
+      window.addEventListener('omni-permissions-refresh', onRefresh);
+      return () => {
+        window.removeEventListener('omni-applist-permission', onRefresh);
+        window.removeEventListener('omni-permissions-refresh', onRefresh);
+      };
+    }
+  }, []);
 
   const togglePerAppPkg = (pkg: string) => {
     const exists = state.settings.perAppList.includes(pkg);
     const nextList = exists
       ? state.settings.perAppList.filter((x) => x !== pkg)
       : [...state.settings.perAppList, pkg];
-    onSaveSettings({ ...state.settings, perAppList: nextList });
+    const autoSwitched = !exists && state.settings.perAppMode === 'off';
+    const nextMode = autoSwitched ? 'blacklist' : state.settings.perAppMode;
+    onSaveSettings({ ...state.settings, perAppMode: nextMode, perAppList: nextList });
+    setPerAppNotice(
+      autoSwitched
+        ? '已自动切换为「绕过列表内应用」，勾选变更请断开并重新连接 VPN 生效'
+        : '已更新分应用列表，如当前已连接请断开并重新连接 VPN 使其生效',
+    );
   };
 
   const addRule = () => {
-    if (!ruleValue.trim()) return;
+    let val = ruleValue.trim();
+    if (!val) return;
+    // IP-CIDR 防呆清洗：自动去除 IPv4 后的 :端口 并补齐 /32（如 39.105.200.88:8443 -> 39.105.200.88/32）
+    if (ruleType === 'IP-CIDR') {
+      const ipv4WithPort = val.match(/^(\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?$/);
+      if (ipv4WithPort) {
+        val = `${ipv4WithPort[1]}/32`;
+      }
+    }
     onSaveRules([
       {
         id: generateId('rule'),
         type: ruleType,
-        value: ruleValue.trim(),
+        value: val,
         target: ruleTarget,
         enabled: true,
         source: 'user',
@@ -701,105 +746,203 @@ export const SmartRouting: React.FC<Props> = ({
             </button>
           </div>
           <div className="flex flex-wrap gap-1.5">
-            {state.settings.perAppList.map((app) => (
-              <span key={app} className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-800 rounded-lg text-xs">
-                {app}
-                <button
-                  onClick={() =>
-                    onSaveSettings({
-                      ...state.settings,
-                      perAppList: state.settings.perAppList.filter((x) => x !== app),
-                    })
-                  }
-                  className="text-slate-400 hover:text-rose-400"
-                >
-                  ×
-                </button>
-              </span>
-            ))}
-          </div>
-
-          {typeof window !== 'undefined' && window.omniAndroidBridge && (
-            <div className="pt-2 border-t border-slate-800/80 space-y-2 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    disabled={loadingApps}
-                    onClick={loadAndroidApps}
-                    className="px-3 py-1.5 rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-500/30"
-                  >
-                    {loadingApps ? '正在读取手机应用...' : installedApps.length > 0 ? `刷新应用列表 (${installedApps.length})` : '从手机已安装应用勾选'}
-                  </button>
+            {state.settings.perAppList.map((app) => {
+              const matched = installedApps.find((x) => x.packageName === app);
+              return (
+                <span key={app} className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-800 rounded-lg text-xs">
+                  <span>{matched ? `${matched.label} (${app})` : app}</span>
                   <button
                     onClick={() =>
                       onSaveSettings({
                         ...state.settings,
-                        perAppMode: 'blacklist',
-                        perAppList: Array.from(new Set([...state.settings.perAppList, ...CHINA_BYPASS_ANDROID_PACKAGES])),
+                        perAppList: state.settings.perAppList.filter((x) => x !== app),
                       })
                     }
-                    className="px-3 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                    className="text-slate-400 hover:text-rose-400"
                   >
-                    一键填入国内常用 App
+                    ×
                   </button>
-                </div>
-                {installedApps.length > 0 && (
-                  <label className="flex items-center gap-1.5 text-slate-400 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={showSystemApps}
-                      onChange={(e) => setShowSystemApps(e.target.checked)}
-                      className="accent-cyan-400"
-                    />
-                    显示系统应用
-                  </label>
-                )}
-              </div>
-              {installedApps.length > 0 && (
-                <>
-                  <input
-                    value={appSearch}
-                    onChange={(e) => setAppSearch(e.target.value)}
-                    placeholder="搜索应用名称或包名..."
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs"
-                  />
-                  <div className="max-h-56 overflow-y-auto space-y-1 pr-1">
-                    {installedApps
-                      .filter((a) => (showSystemApps ? true : !a.isSystem))
-                      .filter((a) =>
-                        !appSearch.trim()
-                          ? true
-                          : a.label.toLowerCase().includes(appSearch.toLowerCase()) ||
-                            a.packageName.toLowerCase().includes(appSearch.toLowerCase()),
-                      )
-                      .slice(0, 80)
-                      .map((a) => {
-                        const checked = state.settings.perAppList.includes(a.packageName);
-                        return (
-                          <label
-                            key={a.packageName}
-                            className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg cursor-pointer ${
-                              checked ? 'bg-cyan-500/15 border border-cyan-500/30' : 'bg-slate-950/60'
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              <div className="font-medium truncate">{a.label}</div>
-                              <div className="text-[10px] font-mono text-slate-400 truncate">{a.packageName}</div>
-                            </div>
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => togglePerAppPkg(a.packageName)}
-                              className="accent-cyan-400 shrink-0"
-                            />
-                          </label>
-                        );
-                      })}
-                  </div>
-                </>
-              )}
+                </span>
+              );
+            })}
+          </div>
+
+          {perAppNotice && (
+            <div className="text-[11px] text-cyan-300 bg-cyan-500/10 border border-cyan-500/30 rounded-xl px-3 py-2">
+              {perAppNotice}
             </div>
           )}
+
+          {typeof window !== 'undefined' && window.omniAndroidBridge && (() => {
+            const userAppsCount = installedApps.filter((a) => !a.isSystem).length;
+            const selectedCount = state.settings.perAppList.length;
+            const q = appSearch.trim().toLowerCase();
+            const filteredApps = installedApps
+              .filter((a) => {
+                if (q) {
+                  return a.label.toLowerCase().includes(q) || a.packageName.toLowerCase().includes(q);
+                }
+                if (appFilterTab === 'selected') return state.settings.perAppList.includes(a.packageName);
+                if (appFilterTab === 'user') return !a.isSystem;
+                return true;
+              })
+              .sort((a, b) => {
+                const aSel = state.settings.perAppList.includes(a.packageName) ? 1 : 0;
+                const bSel = state.settings.perAppList.includes(b.packageName) ? 1 : 0;
+                if (aSel !== bSel) return bSel - aSel;
+                return 0;
+              });
+
+            return (
+              <div className="pt-2 border-t border-slate-800/80 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      disabled={loadingApps}
+                      onClick={() => void loadAndroidApps()}
+                      className="px-3 py-1.5 rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-500/30"
+                    >
+                      {loadingApps
+                        ? '正在读取手机已安装应用...'
+                        : installedApps.length > 0
+                          ? `刷新应用列表 (用户 ${userAppsCount} / 共 ${installedApps.length})`
+                          : '读取手机已安装应用'}
+                    </button>
+                    <button
+                      onClick={() => {
+                        onSaveSettings({
+                          ...state.settings,
+                          perAppMode: 'blacklist',
+                          perAppList: Array.from(new Set([...state.settings.perAppList, ...CHINA_BYPASS_ANDROID_PACKAGES])),
+                        });
+                        setPerAppNotice('已填入国内常用 App 并开启「绕过列表内应用」，请断开重连生效');
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                    >
+                      一键填入国内常用 App
+                    </button>
+                  </div>
+                </div>
+
+                {appsLoadedOnce && appPermissionRestricted && (
+                  <div className="bg-amber-500/10 border border-amber-500/35 rounded-xl p-3 space-y-2 text-[11px] text-amber-200">
+                    <div className="font-semibold text-amber-300">
+                      未读取到完整手机应用列表（系统隐私权限拦截）
+                    </div>
+                    <p className="text-amber-100/80 leading-relaxed">
+                      vivo / iQOO（OriginOS）、小米、OPPO 等机型默认禁止读取已安装应用列表。请先点击下方按钮授予「读取应用列表」权限，返回本页后会自动刷新罗列所有应用。
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={() => {
+                          window.omniAndroidBridge?.invoke('requestAppListPermission', '{"openSettings":false}');
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-amber-400 text-slate-950 font-semibold"
+                      >
+                        申请读取应用列表权限
+                      </button>
+                      <button
+                        onClick={() => {
+                          window.omniAndroidBridge?.invoke('openAppSettings', '{}');
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
+                      >
+                        前往系统权限设置
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {installedApps.length > 0 && (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="inline-flex bg-slate-950 p-0.5 rounded-lg border border-slate-800 gap-0.5">
+                        <button
+                          onClick={() => setAppFilterTab('user')}
+                          className={`px-2.5 py-1 rounded-md text-[11px] ${
+                            appFilterTab === 'user' ? 'bg-cyan-500 text-slate-950 font-semibold' : 'text-slate-400'
+                          }`}
+                        >
+                          用户应用 ({userAppsCount})
+                        </button>
+                        <button
+                          onClick={() => setAppFilterTab('selected')}
+                          className={`px-2.5 py-1 rounded-md text-[11px] ${
+                            appFilterTab === 'selected' ? 'bg-cyan-500 text-slate-950 font-semibold' : 'text-slate-400'
+                          }`}
+                        >
+                          已勾选 ({selectedCount})
+                        </button>
+                        <button
+                          onClick={() => setAppFilterTab('all')}
+                          className={`px-2.5 py-1 rounded-md text-[11px] ${
+                            appFilterTab === 'all' ? 'bg-cyan-500 text-slate-950 font-semibold' : 'text-slate-400'
+                          }`}
+                        >
+                          全部含系统 ({installedApps.length})
+                        </button>
+                      </div>
+                      <span className="text-[11px] text-slate-400">
+                        {state.settings.perAppMode === 'whitelist'
+                          ? '当前模式：仅代理勾选应用'
+                          : state.settings.perAppMode === 'blacklist'
+                            ? '当前模式：勾选应用将绕过 VPN 直连'
+                            : '勾选任意应用将自动开启「绕过直连」'}
+                      </span>
+                    </div>
+
+                    <input
+                      value={appSearch}
+                      onChange={(e) => setAppSearch(e.target.value)}
+                      placeholder="搜索应用名称（如 鲸枢、微信）或包名，跨全部应用检索..."
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs"
+                    />
+
+                    <div className="max-h-72 overflow-y-auto space-y-1 pr-1">
+                      {filteredApps.length === 0 ? (
+                        <div className="text-center text-slate-500 py-6">
+                          {appFilterTab === 'selected' ? '尚未勾选任何应用' : '未匹配到相关应用，可切换「全部含系统」或检查系统权限'}
+                        </div>
+                      ) : (
+                        filteredApps.map((a) => {
+                          const checked = state.settings.perAppList.includes(a.packageName);
+                          return (
+                            <label
+                              key={a.packageName}
+                              className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg cursor-pointer transition ${
+                                checked ? 'bg-cyan-500/15 border border-cyan-500/35' : 'bg-slate-950/60 hover:bg-slate-900/80'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-medium truncate">{a.label}</span>
+                                  {a.isSystem && (
+                                    <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 text-[10px] shrink-0">系统</span>
+                                  )}
+                                  {checked && (
+                                    <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 text-[10px] shrink-0">
+                                      {state.settings.perAppMode === 'whitelist' ? '仅代理' : '已绕过'}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] font-mono text-slate-400 truncate">{a.packageName}</div>
+                              </div>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => togglePerAppPkg(a.packageName)}
+                                className="accent-cyan-400 w-4 h-4 shrink-0"
+                              />
+                            </label>
+                          );
+                        })
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })()}
         </div>
       </div>
       {/* JS 订阅与内核配置覆写脚本 */}

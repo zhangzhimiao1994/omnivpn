@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -13,6 +14,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.webkit.JavascriptInterface
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.omnivpn.app.core.AndroidCoreEngine
 import com.omnivpn.app.vpn.FloatingSpeedService
@@ -29,6 +31,8 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.Socket
 import java.net.URL
+import java.text.Collator
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -43,6 +47,7 @@ class OmniJsBridge(
     private val onDispatchWebEvent: (String, String) -> Unit,
     private val onLaunchQrScan: () -> Unit,
     private val onRequestNotificationPermission: () -> Boolean,
+    private val onRequestAppListPermission: (Boolean) -> Boolean,
 ) {
     private val ioExecutor = Executors.newCachedThreadPool()
     private val updateCancelled = AtomicBoolean(false)
@@ -329,27 +334,41 @@ class OmniJsBridge(
             }
 
             "listInstalledApps" -> {
-                val pm = activity.packageManager
-                val apps = runCatching {
-                    pm.getInstalledApplications(0)
-                        .filter { it.packageName != activity.packageName }
-                        .map { info ->
-                            val isSys = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-                            val label = runCatching { pm.getApplicationLabel(info).toString() }.getOrDefault(info.packageName)
-                            Triple(info.packageName, label, isSys)
-                        }
-                        .sortedWith(compareBy<Triple<String, String, Boolean>> { it.third }.thenBy { it.second.lowercase() })
-                }.getOrDefault(emptyList())
-                val arr = JSONArray()
-                for ((pkg, label, isSys) in apps) {
-                    arr.put(
-                        JSONObject()
-                            .put("packageName", pkg)
-                            .put("label", label)
-                            .put("isSystem", isSys),
-                    )
+                queryInstalledAppsResult().toString()
+            }
+
+            "listInstalledAppsAsync" -> {
+                val reqId = payload.optString("reqId", "")
+                ioExecutor.execute {
+                    val data = queryInstalledAppsResult()
+                    val envelope = JSONObject()
+                        .put("reqId", reqId)
+                        .put("data", data)
+                        .toString()
+                    onDispatchWebEvent("omni-native-resp", envelope)
                 }
-                JSONObject().put("ok", true).put("apps", arr).toString()
+                """{"ok":true}"""
+            }
+
+            "requestAppListPermission" -> {
+                val openSettings = payload.optBoolean("openSettings", false)
+                activity.runOnUiThread {
+                    runCatching { onRequestAppListPermission(openSettings) }
+                }
+                JSONObject().put("ok", true).put("triggered", true).toString()
+            }
+
+            "openAppSettings" -> {
+                activity.runOnUiThread {
+                    runCatching {
+                        val intent = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:${activity.packageName}"),
+                        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                        activity.startActivity(intent)
+                    }
+                }
+                """{"ok":true}"""
             }
 
             "getTrafficStats" -> {
@@ -454,6 +473,110 @@ class OmniJsBridge(
 
             else -> """{"ok":true}"""
         }
+    }
+
+    private fun queryInstalledAppsResult(): JSONObject {
+        val pm = activity.packageManager
+        val selfPkg = activity.packageName
+        val launcherPkgs = HashSet<String>()
+        val launcherLabels = HashMap<String, String>()
+        val appMap = LinkedHashMap<String, ApplicationInfo>()
+
+        // 1. 通过桌面 LAUNCHER Intent 收集所有用户可见应用（即使 ROM 限制全量列表也能读出）
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolveList = runCatching { pm.queryIntentActivities(launcherIntent, 0) }.getOrDefault(emptyList())
+        for (ri in resolveList) {
+            val ai = ri.activityInfo?.applicationInfo ?: continue
+            val pkg = ai.packageName ?: continue
+            if (pkg == selfPkg) continue
+            launcherPkgs.add(pkg)
+            val actLabel = runCatching { ri.loadLabel(pm)?.toString()?.trim() }.getOrNull()
+            if (!actLabel.isNullOrEmpty() && actLabel != pkg) {
+                launcherLabels[pkg] = actLabel
+            }
+            appMap.putIfAbsent(pkg, ai)
+        }
+
+        // 2. 合并 getInstalledApplications（优先 MATCH_UNINSTALLED_PACKAGES 回退 0）
+        val installedApps = runCatching {
+            pm.getInstalledApplications(PackageManager.MATCH_UNINSTALLED_PACKAGES)
+        }.getOrElse {
+            runCatching { pm.getInstalledApplications(0) }.getOrDefault(emptyList())
+        }
+        for (ai in installedApps) {
+            val pkg = ai.packageName ?: continue
+            if (pkg == selfPkg) continue
+            appMap.putIfAbsent(pkg, ai)
+        }
+
+        // 3. 合并 getInstalledPackages 兜底
+        val installedPkgs = runCatching { pm.getInstalledPackages(0) }.getOrDefault(emptyList())
+        for (pi in installedPkgs) {
+            val ai = pi.applicationInfo ?: continue
+            val pkg = ai.packageName ?: continue
+            if (pkg == selfPkg) continue
+            appMap.putIfAbsent(pkg, ai)
+        }
+
+        data class AppItem(
+            val packageName: String,
+            val label: String,
+            val isSystem: Boolean,
+            val hasLauncher: Boolean,
+        )
+
+        val collator = Collator.getInstance(Locale.CHINA)
+        val items = appMap.values.map { info ->
+            val pkg = info.packageName
+            val rawLabel = runCatching { pm.getApplicationLabel(info)?.toString()?.trim() }.getOrNull()
+            val label = when {
+                !rawLabel.isNullOrEmpty() && rawLabel != pkg -> rawLabel
+                !launcherLabels[pkg].isNullOrEmpty() -> launcherLabels[pkg]!!
+                !rawLabel.isNullOrEmpty() -> rawLabel
+                else -> pkg
+            }
+            val isSys = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                (info.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+            val hasLauncher = launcherPkgs.contains(pkg)
+            AppItem(pkg, label, isSys, hasLauncher)
+        }.sortedWith { a, b ->
+            when {
+                a.isSystem != b.isSystem -> if (a.isSystem) 1 else -1
+                a.hasLauncher != b.hasLauncher -> if (a.hasLauncher) -1 else 1
+                else -> collator.compare(a.label, b.label)
+            }
+        }
+
+        val arr = JSONArray()
+        var userAppCount = 0
+        for (item in items) {
+            if (!item.isSystem) userAppCount++
+            arr.put(
+                JSONObject()
+                    .put("packageName", item.packageName)
+                    .put("label", item.label)
+                    .put("isSystem", item.isSystem)
+                    .put("hasLauncher", item.hasLauncher),
+            )
+        }
+
+        val oemPerm = "com.android.permission.GET_INSTALLED_APPS"
+        val oemPermDefined = runCatching {
+            pm.getPermissionInfo(oemPerm, 0)
+            true
+        }.getOrDefault(false)
+        val oemPermGranted = !oemPermDefined ||
+            ContextCompat.checkSelfPermission(activity, oemPerm) == PackageManager.PERMISSION_GRANTED
+        val permissionRestricted = (oemPermDefined && !oemPermGranted) || userAppCount <= 1
+
+        return JSONObject()
+            .put("ok", true)
+            .put("apps", arr)
+            .put("userAppCount", userAppCount)
+            .put("totalCount", items.size)
+            .put("oemPermDefined", oemPermDefined)
+            .put("oemPermGranted", oemPermGranted)
+            .put("permissionRestricted", permissionRestricted)
     }
 
     private fun openPossiblyProxiedConnection(urlStr: String, useLocalProxy: Boolean, proxyPortOverride: Int = 0): HttpURLConnection {

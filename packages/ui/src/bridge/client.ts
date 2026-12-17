@@ -107,7 +107,7 @@ function ensureAndroidRespListener(): void {
   });
 }
 
-function androidAsyncInvoke<T>(method: string, payload: Record<string, unknown>, timeoutMs = 15000): Promise<T> {
+export function androidAsyncInvoke<T>(method: string, payload: Record<string, unknown>, timeoutMs = 15000): Promise<T> {
   ensureAndroidRespListener();
   return new Promise<T>((resolve) => {
     const isAndroid = Boolean(window.omniAndroidBridge);
