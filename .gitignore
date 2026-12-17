@@ -20,6 +20,7 @@ apps/android/app/src/main/assets/web/
 apps/android/app/src/main/assets/rules/
 apps/ios/OmniVPN/Resources/web/
 apps/harmonyos/entry/src/main/resources/rawfile/web/
+apps/harmonyos/entry/src/main/resources/rawfile/rules/
 
 # 移动端 IDE 临时文件
 .gradle/

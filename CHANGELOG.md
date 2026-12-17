@@ -2,6 +2,12 @@
 
 版本号遵循 [Semantic Versioning](https://semver.org/)。
 
+## [v1.0.12] - 2026-12-17
+
+### iOS TestFlight Xcode 26 / iOS 26 SDK 直传通关与 HarmonyOS NEXT 工程工具链完善
+- **iOS TestFlight 自动上传完整适配**：为 `PacketTunnel` 扩展补齐 `CFBundleDisplayName`（`OmniVPN Tunnel`），并将 GitHub Actions `build-ios` 升级至 `macos-26`（Xcode 26 + iOS 26 SDK）且刷新 `Libbox.xcframework` 缓存键，满足苹果 2026 App Store Connect / TestFlight 最新 SDK 与 Info.plist 校验要求。
+- **HarmonyOS NEXT（纯血鸿蒙）工程与装机工具链补全**：补全 `AppScope/resources/base/element/string.json`、`main_pages.json`、`color.json`、`entry/build-profile.json5`、`entry/oh-package.json5`、`hvigorfile.ts` 等 Stage Model 必备清单；新增 Windows 一键拉核、同步 UI、编译与 `hdc install` 真机装机脚本（`apps/harmonyos/scripts/build-and-install.ps1`）及中文指南（`docs/HARMONYOS_GUIDE.md`），并纳入全六端自动化校验门禁。
+
 ## [v1.0.11] - 2026-12-17
 
 ### Apple 官方签名公证（macOS 免弹窗直开 + iOS 官方签名与自动推送 TestFlight）及六端自动化测试体系

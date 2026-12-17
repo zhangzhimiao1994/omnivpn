@@ -377,7 +377,7 @@ jobs:
             android-dist/*.apk
 
   build-ios:
-    runs-on: macos-15
+    runs-on: macos-26
     env:
       OMNIVPN_PRO_DIR: ${{ github.workspace }}/pro-core
       OMNIVPN_PRO_KEY: ${{ secrets.OMNIVPN_PRO_KEY }}
@@ -406,7 +406,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: apps/ios/Frameworks/Libbox.xcframework
-          key: libbox-ios-v${{ env.SING_BOX_VER }}-go1.26-v1
+          key: libbox-ios-v${{ env.SING_BOX_VER }}-go1.26-xcode26-v1
       - name: Build Libbox.xcframework & sync offline rules
         run: |
           chmod +x apps/ios/scripts/fetch-libbox.sh
@@ -416,7 +416,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: apps/ios/Frameworks/Libbox.xcframework
-          key: libbox-ios-v${{ env.SING_BOX_VER }}-go1.26-v1
+          key: libbox-ios-v${{ env.SING_BOX_VER }}-go1.26-xcode26-v1
       - name: Run iOS Swift config sanitizer unit tests
         run: |
           swiftc apps/ios/PacketTunnel/IosConfigSanitizer.swift apps/ios/scripts/test-ios-config.swift -o /tmp/test-ios-config
@@ -435,6 +435,12 @@ jobs:
         run: |
           TAG="${{ inputs.tag || github.ref_name }}"
           VER="${TAG#v}"
+          XCODE26=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$XCODE26" ]; then
+            sudo xcode-select -s "$XCODE26/Contents/Developer"
+          fi
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
           brew install xcodegen
 
           CLEAN_BUNDLE_ID=$(printf '%s' "${IOS_BUNDLE_ID:-}" | tr -d '\r\n ')

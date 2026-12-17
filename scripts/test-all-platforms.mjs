@@ -144,13 +144,41 @@ function verifyBridgeContracts() {
   const missingIos = requiredIosMethods.filter((m) => !iosSwift.includes(`case "${m}":`));
   assert.deepEqual(missingIos, [], `iOS WebBridgeView.swift 缺少方法分支: ${missingIos.join(', ')}`);
 
-  // 2.4 HarmonyOS HarmonyBridge.ets + N-API 导出校验
+  // 2.4 HarmonyOS HarmonyBridge.ets + N-API + Stage Model 工程清单完整性校验
   const harmonyEts = readUtf8('apps/harmonyos/entry/src/main/ets/bridge/HarmonyBridge.ets');
   for (const m of ['startVpn', 'stopVpn', 'writeClipboard', 'getAppVersion']) {
     assert.ok(harmonyEts.includes(`'${m}'`), `HarmonyBridge.ets 缺少方法: ${m}`);
   }
   const harmonyCpp = readUtf8('apps/harmonyos/entry/src/main/cpp/omnivpn_napi.cpp');
   assert.ok(harmonyCpp.includes('napi_module_register') || harmonyCpp.includes('NAPI'), 'HarmonyOS N-API 源码不完整');
+  const hmAppStrings = JSON.parse(readUtf8('apps/harmonyos/AppScope/resources/base/element/string.json'));
+  assert.ok(
+    Array.isArray(hmAppStrings.string) && hmAppStrings.string.some((s) => s.name === 'app_name'),
+    'HarmonyOS AppScope string.json 缺少 app_name',
+  );
+  const hmMainPages = JSON.parse(readUtf8('apps/harmonyos/entry/src/main/resources/base/profile/main_pages.json'));
+  assert.ok(
+    Array.isArray(hmMainPages.src) && hmMainPages.src.includes('pages/Index'),
+    'HarmonyOS main_pages.json 缺少 pages/Index',
+  );
+  const hmEntryColors = JSON.parse(readUtf8('apps/harmonyos/entry/src/main/resources/base/element/color.json'));
+  assert.ok(
+    Array.isArray(hmEntryColors.color) && hmEntryColors.color.some((c) => c.name === 'start_window_background'),
+    'HarmonyOS entry color.json 缺少 start_window_background',
+  );
+  const hmEntryStrings = JSON.parse(readUtf8('apps/harmonyos/entry/src/main/resources/base/element/string.json'));
+  assert.ok(
+    Array.isArray(hmEntryStrings.string) && hmEntryStrings.string.some((s) => s.name === 'EntryAbility_label'),
+    'HarmonyOS entry string.json 缺少 EntryAbility_label',
+  );
+  const hmEntryBuildProfile = readUtf8('apps/harmonyos/entry/build-profile.json5');
+  assert.ok(hmEntryBuildProfile.includes('CMakeLists.txt'), 'HarmonyOS entry/build-profile.json5 缺少 CMakeLists.txt 绑定');
+  const hmEntryOhPkg = readUtf8('apps/harmonyos/entry/oh-package.json5');
+  assert.ok(hmEntryOhPkg.includes('libomnivpn_core.so'), 'HarmonyOS entry/oh-package.json5 缺少 libomnivpn_core.so 依赖');
+  assert.ok(
+    fs.existsSync(path.join(rootDir, 'apps/harmonyos/scripts/build-and-install.ps1')),
+    '缺少 HarmonyOS Windows 一键构建装机脚本 build-and-install.ps1',
+  );
 
   // 2.5 Linux Daemon server.ts HTTP API 契约校验
   const clientTs = readUtf8('packages/ui/src/bridge/client.ts');
