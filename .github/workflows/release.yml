@@ -96,6 +96,29 @@ jobs:
       - run: npm run build:ui
       - run: npm run sync:platforms
       - run: node scripts/gen-icon.mjs
+      - name: Import macOS Developer ID certificate (if configured)
+        env:
+          MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          MAC_CERT_P12_PASSWORD: ${{ secrets.MAC_CERT_P12_PASSWORD }}
+        run: |
+          if [ -n "${MAC_CERT_P12_BASE64:-}" ]; then
+            echo "检测到 macOS Developer ID 证书，导入临时钥匙串..."
+            KEYCHAIN_PATH="${RUNNER_TEMP}/omnivpn-mac.keychain-db"
+            KEYCHAIN_PASS="omnivpn-mac-$(date +%s)"
+            P12_PATH="${RUNNER_TEMP}/mac-dev-id.p12"
+            printf '%s' "$MAC_CERT_P12_BASE64" | tr -d '\r\n ' | base64 -d > "$P12_PATH"
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security import "$P12_PATH" -P "${MAC_CERT_P12_PASSWORD:-}" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security list-keychain -d user -s "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            SIGN_ID=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep "Developer ID Application" | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+            if [ -n "$SIGN_ID" ]; then
+              echo "MAC_SIGN_IDENTITY=${SIGN_ID}" >> "$GITHUB_ENV"
+              echo "已启用 macOS 官方签名身份: ${SIGN_ID}"
+            fi
+          fi
       - name: Pack macOS arm64 with embedded sing-box
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
@@ -124,6 +147,34 @@ jobs:
           cp "sing-box-${SING_BOX_VER}-darwin-amd64/sing-box" apps/desktop/resources/cores/sing-box
           chmod +x apps/desktop/resources/cores/sing-box
           npm run pack:mac:x64 --workspace=@omnivpn/desktop
+      - name: Sign & notarize macOS DMGs (if Developer ID & API Key configured)
+        env:
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          if [ -n "${MAC_SIGN_IDENTITY:-}" ]; then
+            for dmg in apps/desktop/release/*.dmg; do
+              echo "签名 DMG: $dmg"
+              codesign --force --timestamp --sign "$MAC_SIGN_IDENTITY" "$dmg"
+            done
+            if [ -n "${APP_STORE_CONNECT_API_KEY_BASE64:-}" ] && [ -n "${APP_STORE_CONNECT_KEY_ID:-}" ] && [ -n "${APP_STORE_CONNECT_ISSUER_ID:-}" ]; then
+              KEY_PATH="${RUNNER_TEMP}/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
+              printf '%s' "$APP_STORE_CONNECT_API_KEY_BASE64" | tr -d '\r\n ' | base64 -d > "$KEY_PATH"
+              for dmg in apps/desktop/release/*.dmg; do
+                echo "提交苹果官方公证 (notarytool): $dmg"
+                xcrun notarytool submit "$dmg" \
+                  --key "$KEY_PATH" \
+                  --key-id "${APP_STORE_CONNECT_KEY_ID}" \
+                  --issuer "${APP_STORE_CONNECT_ISSUER_ID}" \
+                  --wait
+                xcrun stapler staple "$dmg"
+                xcrun stapler validate "$dmg"
+              done
+            else
+              echo "提示：已使用 Developer ID 签名，未配置 APP_STORE_CONNECT_API_KEY_*，跳过在线公证。"
+            fi
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: macos-installers
