@@ -2,6 +2,13 @@
 
 版本号遵循 [Semantic Versioning](https://semver.org/)。
 
+## [v1.0.11] - 2026-12-17
+
+### Apple 官方签名公证（macOS 免弹窗直开 + iOS 官方签名与自动推送 TestFlight）及六端自动化测试体系
+- **macOS 官方 Developer ID 签名与苹果官方公证（Notarization）**：支持以 `Developer ID Application` 证书配合 Hardened Runtime 对内置 `sing-box` 与 `.app` / `.dmg` 正式签名，并通过 `notarytool` + `stapler` 自动完成苹果在线公证与票据装订，Mac 下载双击即可直接打开，彻底告别「已损坏」弹窗与 `xattr` 命令；同时加固兜底修复脚本 `Fix-macOS-Damaged.command`。
+- **iOS 官方 `Apple Distribution` 签名与免 Mac 自动上传 TestFlight**：CI 自动识别 `app-store-connect` / `ad-hoc` 描述文件类型并为主程序与 `PacketTunnel` 扩展精确注入手动签名 Profile；配置 App Store Connect API Key 后自动通过 `altool` 推送至 TestFlight。
+- **六端自动化测试体系与多端细节修复**：新增全 6 端版本号/UI/Bridge 契约审计与 9 组真实 `sing-box check` 校验套件（`npm run test:all`）、Android Kotlin JUnit 单测（移除废弃 `dns.independent_cache`）、iOS Swift 配置防 OOM 单测（补齐日志 ANSI 过滤与动态版本号）、Linux Daemon 补齐 `/api/connect` `/api/disconnect` 等 7 个连接控制路由，并升级 GitHub Actions 四平台 CI 矩阵与发版门禁。
+
 ## [v1.0.10] - 2026-12-16
 
 ### Windows TUN 提权引导、内核真就绪校验与死代理根治

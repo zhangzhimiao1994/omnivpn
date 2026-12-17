@@ -110,8 +110,13 @@ jobs:
             security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
             security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
             security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            curl -fsSL "https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer" -o "${RUNNER_TEMP}/DevIDG2.cer" || true
+            if [ -s "${RUNNER_TEMP}/DevIDG2.cer" ]; then
+              security import "${RUNNER_TEMP}/DevIDG2.cer" -k "$KEYCHAIN_PATH" -A || true
+            fi
             security import "$P12_PATH" -P "${MAC_CERT_P12_PASSWORD:-}" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-            security list-keychain -d user -s "$KEYCHAIN_PATH"
+            security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain
+            security default-keychain -s "$KEYCHAIN_PATH"
             security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
             SIGN_ID=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep "Developer ID Application" | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
             if [ -n "$SIGN_ID" ]; then
@@ -420,7 +425,8 @@ jobs:
             security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
             security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
             security import "$P12_PATH" -P "${IOS_CERT_P12_PASSWORD:-}" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-            security list-keychain -d user -s "$KEYCHAIN_PATH"
+            security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain
+            security default-keychain -s "$KEYCHAIN_PATH"
             security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
 
             mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
@@ -494,7 +500,7 @@ jobs:
                 -f "ios-dist/OmniVPN-${VER}-ios.ipa" \
                 --type ios \
                 --apiKey "${APP_STORE_CONNECT_KEY_ID}" \
-                --apiIssuer "${APP_STORE_CONNECT_ISSUER_ID}"
+                --apiIssuer "${APP_STORE_CONNECT_ISSUER_ID}" || echo "WARN: 自动上传 TestFlight 未成功（请确认已在 App Store Connect 新建 Bundle ID=${BUNDLE_ID} 的 App 记录），已签名 .ipa 仍会正常发布至 GitHub Release。"
             fi
           else
             (cd apps/ios && xcodegen generate)
