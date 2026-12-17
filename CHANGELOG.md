@@ -2,6 +2,13 @@
 
 版本号遵循 [Semantic Versioning](https://semver.org/)。
 
+## [v1.0.13] - 2026-12-17
+
+### Android 完整读取已安装应用列表（国产 ROM 隐私权限适配）与智能分流防呆升级
+- **修复 vivo/iQOO（OriginOS）、小米、OPPO 等国产安卓读取已安装应用为空或不全**：补齐 `com.android.permission.GET_INSTALLED_APPS` 动态权限与 `<queries>` 桌面应用声明；原生桥接合并 `LAUNCHER`、`getInstalledApplications`、`getInstalledPackages` 三路去重读取并按中文自然序排序，新增非阻塞异步读取（`listInstalledAppsAsync`）与权限拦截自动检测，支持一键拉起系统授权弹窗或直达应用权限设置页，授权返回后自动刷新列表。
+- **全面升级「智能分流 → 分应用代理」交互**：Android 进页自动读取手机应用、彻底移除 80 条硬截断、支持「用户应用 / 已勾选 / 全部含系统」筛选与中文名/包名跨全局搜索、已勾选应用置顶并展示中文名；未开启模式时勾选任意应用自动切换为「绕过列表内应用」并提示重连生效。
+- **加固自定义 `IP-CIDR` 规则输入**：粘贴 `IP:端口`（如 `39.105.200.88:8443`）或纯 IPv4 地址时自动去端口并补齐 `/32`，避免配置编译报错。
+
 ## [v1.0.12] - 2026-12-17
 
 ### iOS TestFlight Xcode 26 / iOS 26 SDK 直传通关与 HarmonyOS NEXT 工程工具链完善
