@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OmniVPN 全维智联 — 六端全协议智能代理客户端 · 8 平台 AI/流媒体真实解锁</title>
+  <meta
+    name="description"
+    content="OmniVPN（全维智联）开源六端多内核代理客户端，支持 20+ 协议、导入即自动实测 Claude/ChatGPT/Gemini/Grok/YouTube/Netflix 8 平台真实解锁、微信 0ms 自动绕过、AI 智能管家与零成本端到端加密同步。"
+  />
+  <meta
+    name="keywords"
+    content="OmniVPN, sing-box, Mihomo, Clash, VLESS Reality, Hysteria2, AI解锁测速, ChatGPT解锁, Claude解锁, 跨平台代理客户端, iOS TestFlight, 开源VPN"
+  />
+  <meta property="og:title" content="OmniVPN 全维智联 — 六端全协议智能代理与 8 平台 AI 真解锁" />
+  <meta
+    property="og:description"
+    content="一套软件覆盖 Windows / macOS / Linux / Android / iOS / 鸿蒙与软路由，导入即测 8 平台真实解锁，免费开源。"
+  />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- 顶栏 -->
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a class="brand" href="#">
+        <img src="./favicon.svg" alt="OmniVPN Logo" />
+        <span>OmniVPN</span>
+        <span class="brand-tag" data-version>v1.0.15</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#features">核心亮点</a>
+        <a href="#downloads">六端下载</a>
+        <a href="#selfhost">Docker 自托管</a>
+        <a href="#compare">工具对比</a>
+        <a href="#commercial">开源与商用</a>
+        <a href="#faq">常见问题</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="btn btn-secondary btn-sm" href="https://github.com/zhangzhimiao1994/omnivpn" target="_blank" rel="noopener">
+          ★ GitHub 源码
+        </a>
+        <a class="btn btn-primary btn-sm" href="#downloads">立即免费下载</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero 首屏 -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <div class="pill-row">
+            <span class="hero-pill">🚀 最新正式版 <span data-version>v1.0.15</span> · 开源免费</span>
+            <span class="hero-pill green">✓ macOS 官方签名 · iOS TestFlight 直传</span>
+          </div>
+          <h1>
+            一套软件，统管<span class="gradient-text">六端全协议</span><br />
+            与 8 平台 AI 真实解锁
+          </h1>
+          <p class="hero-desc">
+            告别在 Clash、v2rayN、小火箭、Sub-Store、3x-ui 之间来回折腾。OmniVPN 内置真内核，导入节点<strong>免连接自动实测</strong>
+            Claude / ChatGPT / Gemini / Grok / YouTube / X / Netflix / TikTok 真实解锁，支持微信 0ms 自动绕过与全设备免费加密同步。
+          </p>
+
+          <!-- 智能设备识别下载框 -->
+          <div class="smart-cta-box">
+            <div class="cta-top">
+              <div class="detected-label">已自动识别你的设备：<strong id="detected-os">Windows 10 / 11 (64位)</strong></div>
+              <span class="brand-tag">AGPL-3.0 开源</span>
+            </div>
+            <div class="cta-actions">
+              <a id="hero-primary-download" class="btn btn-primary" href="#downloads">⬇ 下载对应安装包</a>
+              <a class="btn btn-secondary" href="#downloads">查看全部 6 端安装包</a>
+              <a class="btn btn-secondary" href="https://github.com/zhangzhimiao1994/omnivpn/releases/latest" target="_blank" rel="noopener">
+                GitHub Releases
+              </a>
+            </div>
+            <div class="mirror-bar">
+              <span>⚡ 下载加速线路（切换即刻生效）：</span>
+              <div class="mirror-tabs" id="mirror-tabs"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 交互式 8 平台解锁实测演示卡片 -->
+        <div class="demo-card" id="unlock-demo">
+          <div class="demo-header">
+            <div>
+              <div class="demo-title">8 平台 AI 与流媒体真实解锁实测预览</div>
+              <div class="demo-sub">点击下方节点切换，体验免连接实测与防错乱分流</div>
+            </div>
+            <span class="brand-tag" id="demo-proto">VLESS / REALITY</span>
+          </div>
+
+          <div class="demo-node-tabs">
+            <button type="button" class="demo-node-btn active" data-node="us-home">
+              🇺🇸 美国原生家宽
+              <span>128ms · AI 4/4</span>
+            </button>
+            <button type="button" class="demo-node-btn" data-node="jp-game">
+              🇯🇵 日本低延迟
+              <span>54ms · 仅自制剧</span>
+            </button>
+            <button type="button" class="demo-node-btn" data-node="hk-line">
+              🇭🇰 香港极速专线
+              <span>26ms · 自动兜底</span>
+            </button>
+          </div>
+
+          <div class="demo-metrics">
+            <span>真实延迟：<strong id="demo-latency">128 ms</strong></span>
+            <span>实测带宽：<strong id="demo-speed">312 Mbps</strong></span>
+            <span>综合评分：<strong id="demo-score">98 分</strong></span>
+          </div>
+
+          <div class="unlock-grid" id="demo-unlock-grid"></div>
+          <div class="demo-tip" id="demo-tip"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 核心 6 大痛点解决方案 -->
+    <section class="block" id="features">
+      <div class="container">
+        <div class="section-head">
+          <h2>为什么越来越多人从传统客户端切到 OmniVPN？</h2>
+          <p>不是简单套壳，而是把 42 款主流工具最核心的能力，用一套共享大脑彻底打通。</p>
+        </div>
+        <div class="feature-grid">
+          <div class="card">
+            <span class="card-badge">核心卖点 01</span>
+            <h3>导入即测 8 平台真实解锁 + 分享海报</h3>
+            <p>
+              新增节点无需先连 VPN，后台独立测速核自动跑出 Claude / ChatGPT / Gemini / Grok / YouTube / X / Netflix / TikTok 真实解锁绿黄红点，支持一键生成脱敏解锁测评海报分享到群聊。
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-badge">核心卖点 02</span>
+            <h3>防应用错乱分流 + 微信 0ms 自动绕过</h3>
+            <p>
+              内置离线官方精确 <code>.srs</code> 规则集，默认同源单出口防止同一 App 漂移 IP 触发风控；访问受限 AI 自动固定兜底至已解锁节点；Android 内核级绕过 35 款国内高频 App，开代理微信绝不卡顿。
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-badge">核心卖点 03</span>
+            <h3>六端统一界面 + 免费端到端加密同步</h3>
+            <p>
+              电脑、安卓、iPhone、Linux/NAS、OpenWrt 软路由、鸿蒙使用同一套交互。支持 GitHub Gist（零成本）、WebDAV（坚果云/群晖）或自建 Sync Server，AES-256-GCM 本地加密，手机扫个码全配置秒同步。
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-badge">核心卖点 04</span>
+            <h3>20+ 协议全覆盖 + 内置 Sub-Store</h3>
+            <p>
+              统一编排 <code>sing-box</code> / <code>Mihomo</code> / <code>Xray</code> / <code>AmneziaWG</code> / <code>OpenVPN</code>，兼容 VLESS Reality、Hysteria2、TUIC、AnyTLS、ShadowTLS、NaiveProxy、WireGuard 等全格式导入与正则清洗反导出。
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-badge">核心卖点 05</span>
+            <h3>可执行 AI 智能管家（9 大模型预设）</h3>
+            <p>
+              填入自己的 DeepSeek / OpenAI / Gemini / Claude / 硅基流动 / 通义千问或本地 Ollama Key，直接用大白话让 AI 帮你写分流规则、修复国内软件卡顿、自动清理超时节点并排查断连日志。
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-badge">核心卖点 06</span>
+            <h3>一键 SSH 自托管服务端 + 异地组网</h3>
+            <p>
+              自带类 3x-ui / AmneziaVPN 的多协议服务端编排与 SSH 一键部署，签发多用户私有订阅与二维码；同步集成 Tailscale 异地组网、可视化链式代理与本地 HTTPS MITM 重写去广告。
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 全平台六端下载矩阵 -->
+    <section class="block" id="downloads">
+      <div class="container">
+        <div class="section-head">
+          <h2>全平台六端下载（当前 <span data-version>v1.0.15</span>）</h2>
+          <p>个人用户免费下载官方完整版（内置 sing-box 真内核与 Pro 智能调度引擎）。如 GitHub 直连慢，请在顶部切换「国内镜像」。</p>
+        </div>
+
+        <div class="download-grid">
+          <!-- Windows -->
+          <div class="card dl-card" id="card-windows">
+            <div>
+              <div class="dl-head">
+                <div class="dl-title">🪟 Windows</div>
+                <span class="dl-tag">Win 10 / 11 x64</span>
+              </div>
+              <p class="dl-meta" style="margin-top: 8px;">
+                开箱内置 <code>sing-box</code>，支持系统代理、TUN 虚拟网卡一键提权引导、应用内自动增量检查更新与托盘快捷控制。
+              </p>
+            </div>
+            <div class="dl-links">
+              <a class="btn btn-primary btn-sm" data-asset="OmniVPN-Setup-{v}-win-x64.exe" href="#">
+                <span>安装版 Setup (.exe)</span>
+                <span>推荐 ⬇</span>
+              </a>
+              <a class="btn btn-secondary btn-sm" data-asset="OmniVPN-Portable-{v}-win-x64.exe" href="#">
+                <span>便携免安装版 Portable (.exe)</span>
+                <span>⬇</span>
+              </a>
+            </div>
+          </div>
+
+          <!-- macOS -->
+          <div class="card dl-card" id="card-macos">
+            <div>
+              <div class="dl-head">
+                <div class="dl-title">🍎 macOS</div>
+                <span class="dl-tag">Developer ID 签名</span>
+              </div>
+              <p class="dl-meta" style="margin-top: 8px;">
+                已集成 Apple 官方 Developer ID 签名与在线公证流水线，内置真核、多网卡自动代理与免密 TUN 虚拟网卡。
+              </p>
+            </div>
+            <div class="dl-links">
+              <a class="btn btn-primary btn-sm" data-asset="OmniVPN-{v}-mac-arm64.dmg" href="#">
+                <span>Apple Silicon (M1~M4 arm64)</span>
+                <span>推荐 ⬇</span>
+              </a>
+              <a class="btn btn-secondary btn-sm" data-asset="OmniVPN-{v}-mac-x64.dmg" href="#">
+                <span>Intel 芯片 (x64 .dmg)</span>
+                <span>⬇</span>
+              </a>
+            </div>
+          </div>
+
+          <!-- Android -->
+          <div class="card dl-card" id="card-android">
+            <div>
+              <div class="dl-head">
+                <div class="dl-title">🤖 Android 安卓</div>
+                <span class="dl-tag">~28MB 精简包</span>
+              </div>
+              <p class="dl-meta" style="margin-top: 8px;">
+                免 Root 内置三架构真核，支持下拉通知栏实时网速卡、可拖动悬浮球、控制中心磁贴一键直连、Wi-Fi/5G 切网不断流与微信自动绕过。
+              </p>
+            </div>
+            <div class="dl-links">
+              <a class="btn btn-primary btn-sm" data-asset="OmniVPN-{v}-android-arm64.apk" href="#">
+                <span>64 位主流手机 (arm64.apk)</span>
+                <span>推荐 ⬇</span>
+              </a>
+              <a class="btn btn-secondary btn-sm" data-asset="OmniVPN-{v}-android.apk" href="#">
+                <span>全架构通用版 (android.apk)</span>
+                <span>⬇</span>
+              </a>
+            </div>
+          </div>
+
+          <!-- iOS -->
+          <div class="card dl-card" id="card-ios">
+            <div>
+              <div class="dl-head">
+                <div class="dl-title">📱 iOS / iPadOS</div>
+                <span class="dl-tag">Libbox 1.14.9</span>
+              </div>
+              <p class="dl-meta" style="margin-top: 8px;">
+                内置真内核与 50MB 扩展内存防崩优化，支持原生摄像头扫码、锁屏/切网 On-Demand 自动保活、热重载切节点不断连与 TestFlight 自动分发。
+              </p>
+            </div>
+            <div class="dl-links">
+              <a id="ios-testflight-btn" class="btn btn-primary btn-sm" href="https://github.com/zhangzhimiao1994/omnivpn/blob/main/docs/IOS_GUIDE.md" target="_blank" rel="noopener">
+                <span class="dl-btn-main">TestFlight 公测 / 安装指南</span>
+                <span>查看 →</span>
+              </a>
+              <a class="btn btn-secondary btn-sm" data-asset="OmniVPN-{v}-ios.ipa" href="#">
+                <span>下载已签名 IPA (TrollStore/自签)</span>
+                <span>⬇</span>
+              </a>
+            </div>
+          </div>
+
+          <!-- Linux / NAS / OpenWrt -->
+          <div class="card dl-card" id="card-linux">
+            <div>
+              <div class="dl-head">
+                <div class="dl-title">🐧 Linux / NAS / 软路由</div>
+                <span class="dl-tag">桌面 + Web 守护</span>
+              </div>
+              <p class="dl-meta" style="margin-top: 8px;">
+                桌面端提供 AppImage / Debian 安装包；服务端提供轻量 Linux Daemon 与私有加密同步服，支持 Docker 一键部署。
+              </p>
+            </div>
+            <div class="dl-links">
+              <a class="btn btn-primary btn-sm" data-asset="OmniVPN-{v}-linux-x86_64.AppImage" href="#">
+                <span>Linux 桌面 AppImage</span>
+                <span>⬇</span>
+              </a>
+              <a class="btn btn-secondary btn-sm" data-asset="OmniVPN-{v}-linux-amd64.deb" href="#">
+                <span>Ubuntu / Debian (.deb)</span>
+                <span>⬇</span>
+              </a>
+            </div>
+          </div>
+
+          <!-- HarmonyOS NEXT -->
+          <div class="card dl-card" id="card-harmonyos">
+            <div>
+              <div class="dl-head">
+                <div class="dl-title">🔷 HarmonyOS NEXT</div>
+                <span class="dl-tag">纯血鸿蒙 Stage</span>
+              </div>
+              <p class="dl-meta" style="margin-top: 8px;">
+                完整 Stage Model ArkTS 原生工程与 <code>VpnExtensionAbility</code> 桥接，附 Windows 一键拉核、编译与 <code>hdc install</code> 真机装机脚本。
+              </p>
+            </div>
+            <div class="dl-links">
+              <a class="btn btn-primary btn-sm" href="https://github.com/zhangzhimiao1994/omnivpn/blob/main/docs/HARMONYOS_GUIDE.md" target="_blank" rel="noopener">
+                <span>鸿蒙一键编译装机指南</span>
+                <span>查看 →</span>
+              </a>
+              <a class="btn btn-secondary btn-sm" data-asset="omnivpn-linux-daemon-v{v}.tar.gz" href="#">
+                <span>Linux 守护进程归档 (.tar.gz)</span>
+                <span>⬇</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Docker 30 秒部署 -->
+    <section class="block" id="selfhost">
+      <div class="container">
+        <div class="section-head">
+          <h2>30 秒 Docker 部署 NAS / 软路由 Web 面板 + 加密同步服</h2>
+          <p>启动后浏览器访问 <code>http://服务器IP:19090</code> 即可远程管理全协议代理，加密同步服默认监听 <code>:8787</code>。</p>
+        </div>
+        <div class="code-panel">
+          <pre id="docker-cmd">git clone https://github.com/zhangzhimiao1994/omnivpn.git
+cd omnivpn
+docker compose up -d</pre>
+          <button type="button" class="btn btn-primary" id="copy-docker-btn">复制部署命令</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 与常见工具对比 -->
+    <section class="block" id="compare">
+      <div class="container">
+        <div class="section-head">
+          <h2>与主流代理工具能力对比</h2>
+          <p>一个客户端替代原本需要 4~5 套软件才能拼齐的工作流。</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>核心能力</th>
+                <th>OmniVPN（全维智联）</th>
+                <th>传统桌面客户端 (Clash / v2rayN)</th>
+                <th>订阅转换 (Sub-Store)</th>
+                <th>面板工具 (3x-ui)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>20+ 全协议覆盖（Reality / Hy2 / TUIC / AnyTLS / AWG / OpenVPN）</td>
+                <td class="yes">✓ 全覆盖</td>
+                <td class="part">部分</td>
+                <td class="part">仅转换</td>
+                <td class="part">仅服务端</td>
+              </tr>
+              <tr>
+                <td>免连接自动实测延迟 + 8 平台 AI/流媒体真实解锁 & 海报分享</td>
+                <td class="yes">✓ 自动实测</td>
+                <td class="part">手动测速为主</td>
+                <td class="no">—</td>
+                <td class="no">—</td>
+              </tr>
+              <tr>
+                <td>防应用错乱同源分流 + 微信/国内 35 款 App 0ms 绕过</td>
+                <td class="yes">✓ 开箱即用</td>
+                <td class="part">需手动写规则</td>
+                <td class="no">—</td>
+                <td class="no">—</td>
+              </tr>
+              <tr>
+                <td>内置 Sub-Store 清洗、去重、国旗倍率识别与多格式反导出</td>
+                <td class="yes">✓ 内置</td>
+                <td class="part">部分</td>
+                <td class="yes">✓</td>
+                <td class="no">—</td>
+              </tr>
+              <tr>
+                <td>一键 SSH 自托管多协议服务端 + 多用户私有订阅分发</td>
+                <td class="yes">✓ 内置</td>
+                <td class="no">—</td>
+                <td class="no">—</td>
+                <td class="yes">✓</td>
+              </tr>
+              <tr>
+                <td>六端统一界面 + 免费 AES-256-GCM 端到端加密扫码同步</td>
+                <td class="yes">✓ 六端全通</td>
+                <td class="part">各端割裂</td>
+                <td class="part">仅 Web</td>
+                <td class="part">仅 Web</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 开源双许可 & 社区留存 -->
+    <section class="block" id="commercial">
+      <div class="container split-grid">
+        <div class="card">
+          <span class="card-badge">开源免费 · 个人与社区</span>
+          <h3>Open-Core + AGPL-3.0 开源生态</h3>
+          <ul class="bullet-list">
+            <li>公开仓库全部客户端 UI、20+ 协议解析器、Sub-Store 清洗与加密同步均开源透明</li>
+            <li>官方 GitHub Releases 安装包完整内置 Pro 多核与 8 平台解锁引擎，个人免费下载使用</li>
+            <li>零遥测、零服务器明文上传，本地凭据采用 AES-256-GCM 强加密保护</li>
+          </ul>
+          <div class="cta-actions">
+            <a id="link-tg-channel" class="btn btn-primary btn-sm" href="https://github.com/zhangzhimiao1994/omnivpn/releases" target="_blank" rel="noopener">
+              📢 订阅版本发布频道
+            </a>
+            <a id="link-tg-group" class="btn btn-secondary btn-sm" href="https://github.com/zhangzhimiao1994/omnivpn/discussions" target="_blank" rel="noopener">
+              💬 加入用户交流群 / Discussions
+            </a>
+          </div>
+        </div>
+
+        <div class="card">
+          <span class="card-badge">企业合作 · 白标定制</span>
+          <h3>商业授权与品牌定制（White-Label）</h3>
+          <ul class="bullet-list">
+            <li>支持海外合规网络服务商、软路由硬件商定制专属品牌、图标与内置配置</li>
+            <li>提供 Pro 私有核心模块（多核编排、8 平台解锁引擎、智能调度）正式商业授权</li>
+            <li>豁免 AGPL-3.0 开源传染条款，支持闭源集成与专属技术支持</li>
+          </ul>
+          <div class="cta-actions">
+            <a class="btn btn-secondary btn-sm" href="https://github.com/zhangzhimiao1994/omnivpn/blob/main/LICENSE-COMMERCIAL.md" target="_blank" rel="noopener">
+              📄 查看商业许可说明
+            </a>
+            <a class="btn btn-secondary btn-sm" href="https://github.com/zhangzhimiao1994/omnivpn/issues/new" target="_blank" rel="noopener">
+              ✉️ 联系作者洽谈合作
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="block" id="faq">
+      <div class="container">
+        <div class="section-head">
+          <h2>常见问题（FAQ）</h2>
+          <p>30 秒快速解答下载、安全与多端同步疑问。</p>
+        </div>
+        <div class="faq-list">
+          <div class="faq-item open">
+            <button type="button" class="faq-q">
+              <span>OmniVPN 会提供免费节点或卖机场吗？</span>
+              <span class="faq-icon">+</span>
+            </button>
+            <div class="faq-a">
+              不会。OmniVPN 是纯粹的开源跨平台网络代理与私有组网客户端，不内置也不售卖任何第三方代理节点。你可以导入自己已有的 Clash / sing-box / V2Ray / WireGuard / OpenVPN 订阅，或使用内置「自托管服务」一键部署自己的 VPS 节点。
+            </div>
+          </div>
+          <div class="faq-item">
+            <button type="button" class="faq-q">
+              <span>为什么导入节点不用连 VPN 就能测出 8 平台真实解锁？</span>
+              <span class="faq-icon">+</span>
+            </button>
+            <div class="faq-a">
+              OmniVPN 在后台拉起一个端口完全隔离的临时测速内核，按目标节点独立发起真实外网与 8 平台探测请求，不会修改你的系统代理，也不会中断你当前正在使用的连接。
+            </div>
+          </div>
+          <div class="faq-item">
+            <button type="button" class="faq-q">
+              <span>多端免费加密同步安全吗？我的节点信息会不会泄露？</span>
+              <span class="faq-icon">+</span>
+            </button>
+            <div class="faq-a">
+              完全安全。所有节点、订阅和分流规则都在你本机先通过 PBKDF2 + AES-256-GCM 端到端加密后再上传到你自己的私有 GitHub Gist、WebDAV（坚果云/群晖）或自建 Sync Server，除你本人的配对口令外任何人都无法解密。
+            </div>
+          </div>
+          <div class="faq-item">
+            <button type="button" class="faq-q">
+              <span>在手机和电脑之间切换，怎么最快完成同步？</span>
+              <span class="faq-icon">+</span>
+            </button>
+            <div class="faq-a">
+              在电脑端「核心与同步」配置好 GitHub Gist 或 WebDAV 并点击推送后，点「生成同步配对二维码」，手机端直接扫一扫即可一键拉取全部节点、分流规则与设置。
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      <p><strong>OmniVPN（全维智联）</strong> · 基于 AGPL-3.0 开源 · <a href="https://github.com/zhangzhimiao1994/omnivpn" target="_blank" rel="noopener" style="color: #22d3ee;">github.com/zhangzhimiao1994/omnivpn</a></p>
+      <p>本项目仅用于网络调试、私有组网与技术学习，请严格遵守所在地区法律法规。</p>
+    </div>
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>

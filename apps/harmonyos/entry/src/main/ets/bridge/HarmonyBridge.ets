@@ -50,7 +50,7 @@ export class HarmonyBridge {
     }
 
     if (method === 'getAppVersion') {
-      return '{"ok":true,"version":"1.0.14"}';
+      return '{"ok":true,"version":"1.0.15"}';
     }
 
     return '{"ok":true}';

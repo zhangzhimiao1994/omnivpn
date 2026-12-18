@@ -19,6 +19,7 @@ import {
   QrCode,
   RefreshCw,
   Search,
+  Share2,
   Sparkles,
   Trash2,
   Unlock,
@@ -38,6 +39,7 @@ import { formatBytes, maskHost } from '../bridge/client';
 import { NodeEditorModal } from '../components/NodeEditorModal';
 import { ProxyGroupModal } from '../components/ProxyGroupModal';
 import { QrCodeModal } from '../components/QrCodeModal';
+import { UnlockPosterModal } from '../components/UnlockPosterModal';
 
 interface Props {
   state: AppStateSnapshot;
@@ -124,6 +126,7 @@ export const Nodes: React.FC<Props> = ({
   const [probingNodeId, setProbingNodeId] = useState<string | null>(null);
   const [testingNodeId, setTestingNodeId] = useState<string | null>(null);
   const [qrTarget, setQrTarget] = useState<{ title: string; subtitle?: string; value: string } | null>(null);
+  const [posterNodeId, setPosterNodeId] = useState<string | null>(null);
   const [exportPreview, setExportPreview] = useState<string | null>(null);
   const [editorTarget, setEditorTarget] = useState<{ node?: UnifiedNode | null; protocol?: ProtocolType } | null>(null);
   const [showGroupModal, setShowGroupModal] = useState(false);
@@ -801,6 +804,16 @@ export const Nodes: React.FC<Props> = ({
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
+                        setPosterNodeId(node.id);
+                      }}
+                      className="text-slate-400 hover:text-emerald-400"
+                      title="生成 8 平台解锁测评分享海报"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
                         setQrTarget({
                           title: node.name,
                           subtitle: `${node.protocol.toUpperCase()} · ${maskHost(node.server, state.settings.maskServerIp)}:${node.port}`,
@@ -890,6 +903,19 @@ export const Nodes: React.FC<Props> = ({
                       点击测速或此处重测 8 平台解锁
                     </span>
                   )}
+                  {!isProbingUnlock && node.metrics?.unlockDetails && node.metrics.unlockDetails.length > 0 && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPosterNodeId(node.id);
+                      }}
+                      title="一键生成脱敏解锁测评海报分享到群聊或社区"
+                      className="ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 transition"
+                    >
+                      <Share2 className="w-2.5 h-2.5" />
+                      分享海报
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -906,6 +932,18 @@ export const Nodes: React.FC<Props> = ({
           onClose={() => setQrTarget(null)}
         />
       )}
+
+      {/* 8 平台解锁测评分享海报弹窗 */}
+      {posterNodeId && (() => {
+        const posterNode = state.nodes.find((n) => n.id === posterNodeId);
+        return posterNode ? (
+          <UnlockPosterModal
+            node={posterNode}
+            onProbeUnlock={onProbeUnlock}
+            onClose={() => setPosterNodeId(null)}
+          />
+        ) : null;
+      })()}
 
       {/* 节点手动新建 / 编辑弹窗 */}
       {editorTarget && (
