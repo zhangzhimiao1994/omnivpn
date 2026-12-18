@@ -14,8 +14,8 @@ const SITE_CONFIG = {
   telegramChannelUrl: '',
   telegramGroupUrl: '',
   mirrors: [
-    { id: 'ghfast', label: '国内镜像 1 (ghfast)', prefix: 'https://ghfast.top/' },
-    { id: 'ghproxy', label: '国内镜像 2 (gh-proxy)', prefix: 'https://gh-proxy.com/' },
+    { id: 'ghproxy', label: '国内镜像 1 (gh-proxy)', prefix: 'https://gh-proxy.com/' },
+    { id: 'ghproxy2', label: '国内镜像 2 (ghproxy.net)', prefix: 'https://ghproxy.net/' },
     { id: 'direct', label: 'GitHub 官方直连', prefix: '' },
   ],
 };
@@ -81,7 +81,7 @@ const DEMO_NODES = [
 ];
 
 let currentVersion = SITE_CONFIG.fallbackVersion;
-let currentMirrorId = 'ghfast';
+let currentMirrorId = 'ghproxy';
 let detectedPlatform = 'windows';
 
 function buildAssetUrl(filename) {
