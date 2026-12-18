@@ -13,7 +13,7 @@
 
 <br />
 
-**[🚀 Official Download Site](https://zhangzhimiao1994.github.io/omnivpn/)** · **[📦 GitHub Releases](https://github.com/zhangzhimiao1994/omnivpn/releases/latest)** · **[📱 iOS TestFlight Guide](./docs/IOS_GUIDE.md)** · **[💬 Discussions](https://github.com/zhangzhimiao1994/omnivpn/discussions)**
+**[🚀 Official Download Site](https://zhangzhimiao1994.github.io/omnivpn/)** · **[📦 GitHub Releases](https://github.com/zhangzhimiao1994/omnivpn/releases/latest)** · **[✈️ Telegram Official](https://t.me/omnivpn_official)** · **[📱 iOS TestFlight Guide](./docs/IOS_GUIDE.md)** · **[💬 Discussions](https://github.com/zhangzhimiao1994/omnivpn/discussions)**
 
 <br />
 

@@ -13,7 +13,7 @@
 
 <br />
 
-**[🚀 极速下载官网（含国内加速镜像）](https://zhangzhimiao1994.github.io/omnivpn/)** · **[📦 GitHub Releases](https://github.com/zhangzhimiao1994/omnivpn/releases/latest)** · **[📱 iOS TestFlight 指南](./docs/IOS_GUIDE.md)** · **[⚡ 3 分钟快速上手](./docs/QUICKSTART.md)** · **[💬 社区交流](https://github.com/zhangzhimiao1994/omnivpn/discussions)**
+**[🚀 极速下载官网（含国内加速镜像）](https://zhangzhimiao1994.github.io/omnivpn/)** · **[📦 GitHub Releases](https://github.com/zhangzhimiao1994/omnivpn/releases/latest)** · **[✈️ Telegram 官方](https://t.me/omnivpn_official)** · **[📱 iOS TestFlight 指南](./docs/IOS_GUIDE.md)** · **[⚡ 3 分钟快速上手](./docs/QUICKSTART.md)**
 
 <br />
 
@@ -151,6 +151,7 @@ npm run test:all
 ## 参与贡献、社区与赞助
 
 - 极速下载官网：[https://zhangzhimiao1994.github.io/omnivpn/](https://zhangzhimiao1994.github.io/omnivpn/)
+- Telegram 官方频道 / 交流：[https://t.me/omnivpn_official](https://t.me/omnivpn_official)
 - 提问、交流与发版订阅：[GitHub Discussions](https://github.com/zhangzhimiao1994/omnivpn/discussions)
 - Bug 反馈与功能建议：[GitHub Issues](https://github.com/zhangzhimiao1994/omnivpn/issues)
 - 开发指南：[CONTRIBUTING.md](./CONTRIBUTING.md) · 行为准则：[CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)

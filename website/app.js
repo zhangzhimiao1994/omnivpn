@@ -10,9 +10,9 @@ const SITE_CONFIG = {
   fallbackVersion: '1.0.16',
   // 开通 iOS TestFlight 公开公测链接后填入此处（例如 https://testflight.apple.com/join/XXXXXXXX）
   testflightUrl: '',
-  // 创建 Telegram 官方发布频道与交流群后填入此处（未填时自动优雅引导至 GitHub Discussions）
-  telegramChannelUrl: '',
-  telegramGroupUrl: '',
+  // Telegram 官方频道与社区入口
+  telegramChannelUrl: 'https://t.me/omnivpn_official',
+  telegramGroupUrl: 'https://t.me/omnivpn_official',
   mirrors: [
     { id: 'ghproxy', label: '国内镜像 1 (gh-proxy)', prefix: 'https://gh-proxy.com/' },
     { id: 'ghproxy2', label: '国内镜像 2 (ghproxy.net)', prefix: 'https://ghproxy.net/' },

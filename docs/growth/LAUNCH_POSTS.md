@@ -1,6 +1,6 @@
 # OmniVPN 全渠道首发引流文案包（可直接复制发布）
 
-> **使用说明**：发布前请将文中的 `[你的TestFlight公开链接]` 和 `[你的TG群链接]` 替换为真实地址；如暂未开通，可直接删去对应行或保留 GitHub Discussions 链接。**建议配图**：1 张「8 平台 AI 解锁红绿点实测海报（直接用软件内置的分享海报功能生成！）」+ 1 张「Android 通知栏实时网速卡/电脑总览界面截图」。
+> **使用说明**：发布前请将文中的 `[你的TestFlight公开链接]` 和 https://t.me/omnivpn_official 替换为真实地址；如暂未开通，可直接删去对应行或保留 GitHub Discussions 链接。**建议配图**：1 张「8 平台 AI 解锁红绿点实测海报（直接用软件内置的分享海报功能生成！）」+ 1 张「Android 通知栏实时网速卡/电脑总览界面截图」。
 
 ---
 
@@ -9,7 +9,7 @@
 ### 标题候选（三选一）
 1. `【开源自荐】我做了一款六端全协议代理客户端 OmniVPN：导入节点免连接自动测 Claude/ChatGPT/Gemini 8 平台真解锁 + iOS TestFlight 开放公测`
 2. `受够了连着香港节点上 Claude 报错，我撸了一款开源六端客户端：导入即测 8 平台解锁 + 防错乱自动兜底 + 免费加密同步`
-3. `【开源免费】OmniVPN v1.0.15：内置 8 平台 AI 真解锁探测 + 微信 0ms 自动绕过 + 六端扫码加密同步（Win/Mac/Linux/Android/iOS/鸿蒙）`
+3. `【开源免费】OmniVPN v1.0.16：内置 8 平台 AI 真解锁探测 + 微信 0ms 自动绕过 + 六端扫码加密同步（Win/Mac/Linux/Android/iOS/鸿蒙）`
 
 ### 正文（直接复制）
 
@@ -19,7 +19,7 @@
 2. **开分流容易触发风控/微信卡顿**：很多规则要么随机切节点漂移 IP 导致 AI 弹验证，要么把微信/国内 App 拖慢。
 3. **多设备极其割裂**：电脑 Clash Verge、安卓 v2rayNG/FlClash、iOS 买小火箭、NAS 用 Docker，换个订阅每台设备折腾一遍。
 
-于是自己花时间写了一款开源跨平台客户端 **OmniVPN（全维智联）**，目前已经迭代到 `v1.0.15`，把平时分散的工具整合成了一套六端共享代码库，来 L 站汇报并求大佬们轻喷和提建议：
+于是自己花时间写了一款开源跨平台客户端 **OmniVPN（全维智联）**，目前已经迭代到 `v1.0.16`，把平时分散的工具整合成了一套六端共享代码库，来 L 站汇报并求大佬们轻喷和提建议：
 
 ### 核心解决的几个痛点
 - **导入节点即「免连接自动实测」8 平台真实解锁**：
@@ -36,7 +36,7 @@
 - 极速下载官网（含国内加速镜像）：https://zhangzhimiao1994.github.io/omnivpn/
 - GitHub 开源仓库：https://github.com/zhangzhimiao1994/omnivpn
 - iOS TestFlight 免费公测：`[你的TestFlight公开链接]`（暂用指南：https://github.com/zhangzhimiao1994/omnivpn/blob/main/docs/IOS_GUIDE.md）
-- 反馈交流：`[你的TG群链接]` / GitHub Discussions
+- 反馈交流：https://t.me/omnivpn_official / GitHub Discussions
 
 > **声明**：纯开源网络客户端（AGPL-3.0 + 官方 Release 免费版），**不内置也不售卖任何节点/机场**。
 
@@ -52,7 +52,7 @@
 
 ### 正文（直接复制）
 
-MJJ 们好，平时手上鸡多，各种协议混着跑（VLESS Reality、Hysteria2、TUIC v5、AmneziaWG、OpenVPN、NaiveProxy），电脑、手机、软路由换来换去实在太累了，干脆自己整合做了一套开源跨端工具 **OmniVPN（全维智联）**，现在已经发到 `v1.0.15`，来 NS 交个作业：
+MJJ 们好，平时手上鸡多，各种协议混着跑（VLESS Reality、Hysteria2、TUIC v5、AmneziaWG、OpenVPN、NaiveProxy），电脑、手机、软路由换来换去实在太累了，干脆自己整合做了一套开源跨端工具 **OmniVPN（全维智联）**，现在已经发到 `v1.0.16`，来 NS 交个作业：
 
 ### 针对 VPS / 多协议玩家的硬核能力
 1. **20+ 协议全格式万能导入**：
@@ -81,7 +81,7 @@ MJJ 们好，平时手上鸡多，各种协议混着跑（VLESS Reality、Hyster
 
 ### 正文（直接复制）
 
-之前一直苦恼于不同设备上的代理客户端体验完全割裂（桌面、Android、iOS、NAS 各管各的，规则不同步、切节点不测真解锁、开了代理国内 App 卡顿），于是用业余时间从零重构了一套开源跨端项目 **OmniVPN**，目前刚发完 `v1.0.15`，分享一下架构思路和几个踩过的硬坑：
+之前一直苦恼于不同设备上的代理客户端体验完全割裂（桌面、Android、iOS、NAS 各管各的，规则不同步、切节点不测真解锁、开了代理国内 App 卡顿），于是用业余时间从零重构了一套开源跨端项目 **OmniVPN**，目前刚发完 `v1.0.16`，分享一下架构思路和几个踩过的硬坑：
 
 ### 1. 架构取舍：薄原生壳 + 共享纯 TS 核心
 - `packages/core`：纯 TypeScript、零平台依赖，统一处理 20+ 协议解析、中间节点 IR、多内核配置编译（`sing-box` / `Mihomo` / `Xray` / `AWG` / `OpenVPN`）、Sub-Store 清洗、8 平台解锁探测和 PBKDF2 + AES-256-GCM 端到端加密同步。
@@ -118,7 +118,7 @@ MJJ 们好，平时手上鸡多，各种协议混着跑（VLESS Reality、Hyster
 https://github.com/zhangzhimiao1994/omnivpn
 
 **Tweet 2（回复楼）：**
-全平台安装包已就绪（v1.0.15）：
+全平台安装包已就绪（v1.0.16）：
 🪟 Windows（内置 sing-box + TUN 一键提权）
 🍎 macOS（Apple Developer ID 官方签名）
 🤖 Android（28MB 精简包 + 通知栏实时网速 + 快捷磁贴）
