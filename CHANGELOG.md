@@ -2,6 +2,13 @@
 
 版本号遵循 [Semantic Versioning](https://semver.org/)。
 
+## [v1.0.16] - 2026-12-18
+
+### 全六端品牌视觉升级（深紫罗兰水晶折纸旗舰图标）与官网镜像优化
+- **全平台旗舰应用图标升级（方案 F · Royal Violet Origami Crystal）**：升级 `scripts/gen-icon.mjs` 为纯 Node.js 无依赖 PNG 解码与抗锯齿区域平均缩放流水线，基于 1024×1024 官方母版统一生成 Windows / macOS / Linux / Android（方形与圆形五套 mipmap）/ iOS（原样 24-bit RGB 无 Alpha `AppIcon-1024.png`）/ HarmonyOS NEXT 与官网 Favicon。
+- **App Store 宣传横幅同步升级**：`3840×1646` 标题横幅、`5244×2950` 双槽位通用横幅与 `1920×1280` 搜索结果横幅同步替换为全新品牌图标。
+- **官网下载加速镜像修复**：切换默认下载加速线路为可用 `gh-proxy.com`。
+
 ## [v1.0.15] - 2026-12-18
 
 ### 8 平台解锁测评分享海报、官方极速下载官网与开源文档升级

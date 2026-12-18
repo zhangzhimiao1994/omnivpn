@@ -1,10 +1,11 @@
 /**
- * 全平台高清应用图标生成器（纯 Node + node:zlib，零原生图像库依赖）
- * 自动输出：
- * - Desktop: apps/desktop/build/icon.png (512x512) + apps/desktop/build/icon.ico (16/32/48/256px 多尺寸)
+ * 全平台高清应用图标生成器（纯 Node + node:zlib，零原生图像库依赖，跨 Windows/macOS/Linux CI 通用）
+ * 优先读取官方母版 docs/assets/app-icon-master-1024.png（方案 F · 深紫罗兰水晶折纸），
+ * 通过标准 PNG 解码 + 区域平均抗锯齿缩放，自动输出：
+ * - Desktop: apps/desktop/build/icon.png (512x512) + apps/desktop/build/icon.ico (16/32/48/256px)
  * - Android: res/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png & ic_launcher_round.png
- * - Web UI:  packages/ui/public/favicon.png (128x128)
- * - iOS:     apps/ios/OmniVPN/Resources/AppIcon.png (512x512)
+ * - Web UI:  packages/ui/public/favicon.png (128x128) & website/favicon.png (128x128)
+ * - iOS:     apps/ios/OmniVPN/Resources/AppIcon.png (512x512) & AppIcon-1024.png (原样无 Alpha RGB)
  * - Harmony: apps/harmonyos/AppScope/resources/base/media/app_icon.png (256x256)
  */
 import fs from 'node:fs';
@@ -14,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
+const masterPath = path.join(rootDir, 'docs', 'assets', 'app-icon-master-1024.png');
 
 function crc32(buf) {
   let c = 0xffffffff;
@@ -33,65 +35,150 @@ function makePngChunk(type, data) {
   return Buffer.concat([len, typeBuf, data, crcBuf]);
 }
 
-/** 渲染指定尺寸的 OmniVPN 图标 PNG（圆角方形、纯圆形或苹果要求的纯不透明方形） */
-function renderIconPng(size, roundShape = false, opaqueSquare = false) {
+function paethPredictor(a, b, c) {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  if (pb <= pc) return b;
+  return c;
+}
+
+/** 纯 Node 解码标准 8-bit RGB (colorType=2) 或 RGBA (colorType=6) PNG 为 RGBA Uint8Array */
+function decodePng(buf) {
+  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  if (!buf.subarray(0, 8).equals(sig)) {
+    throw new Error('无效 PNG 文件头');
+  }
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = 0;
+  const idatChunks = [];
+  let pos = 8;
+  while (pos + 8 <= buf.length) {
+    const length = buf.readUInt32BE(pos);
+    const type = buf.toString('ascii', pos + 4, pos + 8);
+    const data = buf.subarray(pos + 8, pos + 8 + length);
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      bitDepth = data[8];
+      colorType = data[9];
+    } else if (type === 'IDAT') {
+      idatChunks.push(data);
+    } else if (type === 'IEND') {
+      break;
+    }
+    pos += 12 + length;
+  }
+  if (bitDepth !== 8 || (colorType !== 2 && colorType !== 6)) {
+    throw new Error(`暂不支持的 PNG 格式: bitDepth=${bitDepth}, colorType=${colorType}`);
+  }
+  const bpp = colorType === 6 ? 4 : 3;
+  const stride = width * bpp;
+  const inflated = zlib.inflateSync(Buffer.concat(idatChunks));
+  const raw = new Uint8Array(height * stride);
+
+  for (let y = 0; y < height; y++) {
+    const filter = inflated[y * (stride + 1)];
+    const rowOff = y * (stride + 1) + 1;
+    const outOff = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const val = inflated[rowOff + x];
+      const left = x >= bpp ? raw[outOff + x - bpp] : 0;
+      const up = y > 0 ? raw[outOff - stride + x] : 0;
+      const upLeft = y > 0 && x >= bpp ? raw[outOff - stride + x - bpp] : 0;
+      let recon = val;
+      if (filter === 1) recon = (val + left) & 0xff;
+      else if (filter === 2) recon = (val + up) & 0xff;
+      else if (filter === 3) recon = (val + ((left + up) >>> 1)) & 0xff;
+      else if (filter === 4) recon = (val + paethPredictor(left, up, upLeft)) & 0xff;
+      raw[outOff + x] = recon;
+    }
+  }
+
+  const rgba = new Uint8Array(width * height * 4);
+  for (let i = 0, j = 0; i < width * height; i++, j += bpp) {
+    rgba[i * 4] = raw[j];
+    rgba[i * 4 + 1] = raw[j + 1];
+    rgba[i * 4 + 2] = raw[j + 2];
+    rgba[i * 4 + 3] = bpp === 4 ? raw[j + 3] : 255;
+  }
+  return { width, height, rgba };
+}
+
+/** 高质量区域平均缩放 + 平滑抗锯齿圆角/圆形遮罩 */
+function renderFromMaster(master, size, roundShape = false, opaqueSquare = false) {
   const raw = Buffer.alloc((size * 4 + 1) * size);
+  const scaleX = master.width / size;
+  const scaleY = master.height / size;
+  const aaWidth = 2.0 / size; // 1 像素平滑抗锯齿过渡带
+
   for (let y = 0; y < size; y++) {
     const rowStart = y * (size * 4 + 1);
     raw[rowStart] = 0;
+    const y0 = Math.floor(y * scaleY);
+    const y1 = Math.min(master.height, Math.max(y0 + 1, Math.ceil((y + 1) * scaleY)));
+
     for (let x = 0; x < size; x++) {
       const idx = rowStart + 1 + x * 4;
       const nx = ((x + 0.5) / size) * 2 - 1;
       const ny = ((y + 0.5) / size) * 2 - 1;
-      const dist = Math.hypot(nx, ny);
 
-      // 裁切外轮廓（iOS AppIcon 要求不透明 1024x1024，由系统自动裁圆角）
-      let outside = false;
+      let maskAlpha = 1.0;
       if (!opaqueSquare) {
+        let sdf = 0;
         if (roundShape) {
-          outside = dist > 0.96;
+          sdf = Math.hypot(nx, ny) - 0.96;
         } else {
           const ax = Math.abs(nx);
           const ay = Math.abs(ny);
-          const corner = Math.hypot(Math.max(0, ax - 0.68), Math.max(0, ay - 0.68));
-          outside = corner > 0.28;
+          sdf = Math.hypot(Math.max(0, ax - 0.64), Math.max(0, ay - 0.64)) - 0.34;
+        }
+        if (sdf >= aaWidth) {
+          raw[idx] = 0; raw[idx + 1] = 0; raw[idx + 2] = 0; raw[idx + 3] = 0;
+          continue;
+        }
+        if (sdf > -aaWidth) {
+          maskAlpha = 0.5 - sdf / (2 * aaWidth);
         }
       }
-      if (outside) {
-        raw[idx] = 0; raw[idx + 1] = 0; raw[idx + 2] = 0; raw[idx + 3] = 0;
-        continue;
+
+      const x0 = Math.floor(x * scaleX);
+      const x1 = Math.min(master.width, Math.max(x0 + 1, Math.ceil((x + 1) * scaleX)));
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let sa = 0;
+      let count = 0;
+      for (let sy = y0; sy < y1; sy++) {
+        const sRow = sy * master.width * 4;
+        for (let sx = x0; sx < x1; sx++) {
+          const si = sRow + sx * 4;
+          sr += master.rgba[si];
+          sg += master.rgba[si + 1];
+          sb += master.rgba[si + 2];
+          sa += master.rgba[si + 3];
+          count++;
+        }
       }
-
-      // 深海蓝渐变背景
-      const bgT = (nx + ny + 2) / 4;
-      let r = Math.round(10 + 14 * bgT);
-      let g = Math.round(18 + 26 * bgT);
-      let b = Math.round(42 + 34 * bgT);
-
-      // 极光青蓝外环 + 中心能量核（类盾/全维环）
-      if (dist >= 0.44 && dist <= 0.66) {
-        const t = (nx + 1) / 2;
-        r = Math.round(14 + 34 * t);
-        g = Math.round(184 + 36 * (1 - t));
-        b = Math.round(238 - 46 * t);
-      } else if (dist <= 0.28) {
-        const t = (ny + 1) / 2;
-        r = Math.round(52 - 18 * t);
-        g = Math.round(224 - 24 * t);
-        b = Math.round(196 + 38 * t);
-      } else if (Math.abs(nx) < 0.09 && ny > 0.24 && ny < 0.72) {
-        // 底部连接竖柱（形成现代 O/电源盾徽识）
-        r = 56; g = 218; b = 228;
-      }
-
-      raw[idx] = r; raw[idx + 1] = g; raw[idx + 2] = b; raw[idx + 3] = 255;
+      raw[idx] = Math.round(sr / count);
+      raw[idx + 1] = Math.round(sg / count);
+      raw[idx + 2] = Math.round(sb / count);
+      raw[idx + 3] = opaqueSquare ? 255 : Math.round((sa / count) * maskAlpha);
     }
   }
 
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(size, 0);
   ihdr.writeUInt32BE(size, 4);
-  ihdr[8] = 8; ihdr[9] = 6; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
 
   return Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
@@ -104,8 +191,8 @@ function renderIconPng(size, roundShape = false, opaqueSquare = false) {
 /** 将多尺寸 PNG 封装为标准 Windows .ico 文件（Vista+ 支持内嵌 PNG） */
 function buildIcoFromPngs(pngList) {
   const header = Buffer.alloc(6);
-  header.writeUInt16LE(0, 0); // reserved
-  header.writeUInt16LE(1, 2); // type = ICO
+  header.writeUInt16LE(0, 0);
+  header.writeUInt16LE(1, 2);
   header.writeUInt16LE(pngList.length, 4);
 
   const entries = [];
@@ -132,14 +219,21 @@ function writeOut(relPath, buf) {
   fs.writeFileSync(full, buf);
 }
 
+if (!fs.existsSync(masterPath)) {
+  throw new Error(`缺少官方主图标母版: ${masterPath}`);
+}
+
+const masterBuf = fs.readFileSync(masterPath);
+const masterImg = decodePng(masterBuf);
+
 // 1. Desktop (PNG + 多尺寸 ICO)
-const png512 = renderIconPng(512, false);
+const png512 = renderFromMaster(masterImg, 512, false, false);
 writeOut('apps/desktop/build/icon.png', png512);
 const ico = buildIcoFromPngs([
-  { size: 16, buf: renderIconPng(16, false) },
-  { size: 32, buf: renderIconPng(32, false) },
-  { size: 48, buf: renderIconPng(48, false) },
-  { size: 256, buf: renderIconPng(256, false) },
+  { size: 16, buf: renderFromMaster(masterImg, 16, false, false) },
+  { size: 32, buf: renderFromMaster(masterImg, 32, false, false) },
+  { size: 48, buf: renderFromMaster(masterImg, 48, false, false) },
+  { size: 256, buf: renderFromMaster(masterImg, 256, false, false) },
 ]);
 writeOut('apps/desktop/build/icon.ico', ico);
 
@@ -152,17 +246,20 @@ const androidSizes = [
   ['mipmap-xxxhdpi', 192],
 ];
 for (const [folder, sz] of androidSizes) {
-  writeOut(`apps/android/app/src/main/res/${folder}/ic_launcher.png`, renderIconPng(sz, false));
-  writeOut(`apps/android/app/src/main/res/${folder}/ic_launcher_round.png`, renderIconPng(sz, true));
+  writeOut(`apps/android/app/src/main/res/${folder}/ic_launcher.png`, renderFromMaster(masterImg, sz, false, false));
+  writeOut(`apps/android/app/src/main/res/${folder}/ic_launcher_round.png`, renderFromMaster(masterImg, sz, true, false));
 }
 
-// 3. Web UI Favicon / iOS Asset Catalog (1024x1024 不透明) / HarmonyOS
-writeOut('packages/ui/public/favicon.png', renderIconPng(128, false));
+// 3. Web UI & 官网 Favicon / iOS Asset Catalog (直接原样输出无 Alpha 1024 RGB 母版) / HarmonyOS
+const favicon128 = renderFromMaster(masterImg, 128, false, false);
+writeOut('packages/ui/public/favicon.png', favicon128);
+writeOut('website/favicon.png', favicon128);
 writeOut('apps/ios/OmniVPN/Resources/AppIcon.png', png512);
 writeOut('apps/ios/OmniVPN/Assets.xcassets/Contents.json', Buffer.from(JSON.stringify({
   info: { author: 'xcode', version: 1 },
 }, null, 2) + '\n', 'utf8'));
-writeOut('apps/ios/OmniVPN/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png', renderIconPng(1024, false, true));
+// iOS AppIcon-1024 直接保留无透明通道 24-bit RGB 原图
+writeOut('apps/ios/OmniVPN/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png', masterBuf);
 writeOut('apps/ios/OmniVPN/Assets.xcassets/AppIcon.appiconset/Contents.json', Buffer.from(JSON.stringify({
   images: [
     {
@@ -174,6 +271,6 @@ writeOut('apps/ios/OmniVPN/Assets.xcassets/AppIcon.appiconset/Contents.json', Bu
   ],
   info: { author: 'xcode', version: 1 },
 }, null, 2) + '\n', 'utf8'));
-writeOut('apps/harmonyos/AppScope/resources/base/media/app_icon.png', renderIconPng(256, false));
+writeOut('apps/harmonyos/AppScope/resources/base/media/app_icon.png', renderFromMaster(masterImg, 256, false, false));
 
-console.log('全平台高清图标已生成完成 (Desktop PNG/ICO, Android mipmap x5, Web Favicon, iOS AppIcon 1024px, HarmonyOS)');
+console.log(`全平台高清图标已由母版 (${masterImg.width}x${masterImg.height}) 生成完成 (Desktop PNG/ICO, Android mipmap x5, Web/Site Favicon, iOS AppIcon 1024px RGB, HarmonyOS)`);

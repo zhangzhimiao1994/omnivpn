@@ -7,7 +7,7 @@
  */
 const SITE_CONFIG = {
   repo: 'zhangzhimiao1994/omnivpn',
-  fallbackVersion: '1.0.15',
+  fallbackVersion: '1.0.16',
   // 开通 iOS TestFlight 公开公测链接后填入此处（例如 https://testflight.apple.com/join/XXXXXXXX）
   testflightUrl: '',
   // 创建 Telegram 官方发布频道与交流群后填入此处（未填时自动优雅引导至 GitHub Discussions）
