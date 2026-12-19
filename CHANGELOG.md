@@ -2,6 +2,12 @@
 
 版本号遵循 [Semantic Versioning](https://semver.org/)。
 
+## [v1.0.18] - 2026-12-20
+
+### 全平台应用图标彻底统一（Android Adaptive Icon、通知栏/磁贴矢量图、应用内顶栏与海报 Logo）
+- **修复 Android 通知栏左右双图标不一致与旧图标缓存残留**：补齐 Android 8+ 标准 Adaptive Icon（`mipmap-anydpi-v26/ic_launcher.xml`、`ic_launcher_round.xml`、`ic_launcher_background.xml` 与 5 套安全区前景图）；移除 `OmniVpnService` 冗余的 `setLargeIcon`，并将状态栏通知小图标与控制中心快捷磁贴统一切换为纯白透明折纸飞机矢量图（`drawable/ic_stat_omnivpn.xml`）。
+- **统一应用内 UI 与分享海报品牌 Logo**：桌面端左侧栏顶部、移动端顶栏及 8 平台 AI/流媒体解锁测评分享海报左上角全部替换为新版深紫罗兰水晶折纸图标，彻底消除旧版青绿盾牌残留。
+
 ## [v1.0.17] - 2026-12-19
 
 ### Tailscale 异地组网全平台集成一键下载安装（含实时进度条）
