@@ -1,6 +1,6 @@
 {
   "name": "@omnivpn/desktop",
-  "version": "1.0.16",
+  "version": "1.0.17",
   "type": "module",
   "description": "OmniVPN desktop client for Windows, macOS and Linux",
   "homepage": "https://github.com/zhangzhimiao1994/omnivpn",

@@ -2,6 +2,12 @@
 
 版本号遵循 [Semantic Versioning](https://semver.org/)。
 
+## [v1.0.17] - 2026-12-19
+
+### Tailscale 异地组网全平台集成一键下载安装（含实时进度条）
+- **桌面端官方直连下载与安装**：未检测到 Tailscale CLI 时，在「异地组网」页直接展示「一键下载安装 Tailscale」按钮与实时下载进度条；自动拉取 `pkgs.tailscale.com/stable` 最新版本清单并按系统/架构匹配官方安装包（Windows 自动下载 `.msi` 并拉起安装向导，macOS 自动下载通用 `.pkg` 并拉起安装器，Linux 自动下载解压静态包至本地目录并注册识别）。
+- **Linux Daemon 与移动端桥接**：Linux Daemon 新增 `POST /api/tailscale/install` 一键下载解压；Android 应用内自动获取官方最新通用 `.apk` 直链并调起安装器；iOS 一键跳转 App Store 安装页并提示免客户端 `sing-box` 原生端点方案。
+
 ## [v1.0.16] - 2026-12-18
 
 ### 全六端品牌视觉升级（深紫罗兰水晶折纸旗舰图标）与官网镜像优化
