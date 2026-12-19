@@ -100,6 +100,12 @@ const bridge = {
   tailscaleToggle: (up, authKey) => ipcRenderer.invoke('omni:tailscaleToggle', up, authKey),
   tailscaleSetExitNode: (ip) => ipcRenderer.invoke('omni:tailscaleSetExitNode', ip),
   tailscaleSetAcceptRoutes: (accept) => ipcRenderer.invoke('omni:tailscaleSetAcceptRoutes', accept),
+  installTailscale: () => ipcRenderer.invoke('omni:installTailscale'),
+  onTailscaleInstallProgress: (cb) => {
+    const handler = (_evt, p) => cb(p);
+    ipcRenderer.on('omni:tailscale-install-progress', handler);
+    return () => ipcRenderer.removeListener('omni:tailscale-install-progress', handler);
+  },
 };
 
 contextBridge.exposeInMainWorld('omniBridge', bridge);

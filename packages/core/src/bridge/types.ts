@@ -156,4 +156,14 @@ export interface PlatformBridge {
   tailscaleToggle(up: boolean, authKey?: string): Promise<TailscaleStatus>;
   tailscaleSetExitNode(exitNodeIp: string): Promise<TailscaleStatus>;
   tailscaleSetAcceptRoutes(accept: boolean): Promise<TailscaleStatus>;
+  installTailscale?(): Promise<{
+    ok: boolean;
+    message: string;
+    version?: string;
+    filePath?: string;
+    downloadUrl?: string;
+  }>;
+  onTailscaleInstallProgress?(
+    cb: (progress: { percent: number; downloadedBytes: number; totalBytes: number; stage: string }) => void,
+  ): () => void;
 }

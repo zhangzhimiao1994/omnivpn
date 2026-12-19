@@ -4,11 +4,13 @@
  * - 暴露完整 /api/* 控制面（与桌面端同构）
  * - 暴露 /sub/:serverId/:userId 私有订阅分发端点（供 Android / iOS / 鸿蒙直接扫码订阅自托管服务器！）
  */
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import {
   APP_VERSION,
   BUILTIN_SCENARIOS,
@@ -685,8 +687,66 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { pem: '' });
     }
 
+    if (pathname === '/api/tailscale/install' && method === 'POST') {
+      try {
+        const execFileAsync = promisify(execFile);
+        const metaRes = await fetch('https://pkgs.tailscale.com/stable/?mode=json', { signal: AbortSignal.timeout(15000) });
+        if (!metaRes.ok) throw new Error(`拉取官方版本清单失败 (HTTP ${metaRes.status})`);
+        const meta = (await metaRes.json()) as { Version?: string; Tarballs?: Record<string, string> };
+        const archKey = process.arch === 'arm64' ? 'arm64' : process.arch === 'arm' ? 'arm' : 'amd64';
+        const filename = meta.Tarballs?.[archKey] || meta.Tarballs?.amd64 || '';
+        if (!filename) throw new Error(`未找到适配架构 (${process.arch}) 的 Linux 官方包`);
+        const downloadUrl = `https://pkgs.tailscale.com/stable/${filename}`;
+        const dlRes = await fetch(downloadUrl, { signal: AbortSignal.timeout(120000) });
+        if (!dlRes.ok) throw new Error(`下载安装包失败 (HTTP ${dlRes.status})`);
+        const buf = Buffer.from(await dlRes.arrayBuffer());
+        const binDir = path.join(DATA_DIR, 'bin');
+        const tmpDir = path.join(DATA_DIR, `ts-tmp-${Date.now()}`);
+        fs.mkdirSync(binDir, { recursive: true });
+        fs.mkdirSync(tmpDir, { recursive: true });
+        const tgzPath = path.join(tmpDir, filename);
+        fs.writeFileSync(tgzPath, buf);
+        try {
+          await execFileAsync('tar', ['-xzf', tgzPath, '-C', tmpDir], { timeout: 30000 });
+          const entries = fs.readdirSync(tmpDir).filter((f) => f !== filename);
+          const root = entries.length === 1 && fs.statSync(path.join(tmpDir, entries[0])).isDirectory()
+            ? path.join(tmpDir, entries[0])
+            : tmpDir;
+          for (const b of ['tailscale', 'tailscaled']) {
+            const src = path.join(root, b);
+            if (fs.existsSync(src)) {
+              const dst = path.join(binDir, b);
+              fs.copyFileSync(src, dst);
+              fs.chmodSync(dst, 0o755);
+            }
+          }
+        } finally {
+          fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          version: meta.Version,
+          filePath: path.join(binDir, 'tailscale'),
+          downloadUrl,
+          message: `已自动下载并安装 Tailscale v${meta.Version || ''} CLI 至 ${binDir}`,
+        });
+      } catch (e) {
+        return sendJson(res, 200, {
+          ok: false,
+          message: `安装 Tailscale 失败：${e instanceof Error ? e.message : String(e)}`,
+        });
+      }
+    }
     if (pathname === '/api/tailscale/status' && method === 'GET') {
-      return sendJson(res, 200, { installed: false, running: false, backendState: 'NotInstalled', peers: [], error: '请在宿主机安装 tailscale CLI' });
+      return sendJson(res, 200, {
+        installed: fs.existsSync(path.join(DATA_DIR, 'bin', 'tailscale')),
+        running: false,
+        backendState: fs.existsSync(path.join(DATA_DIR, 'bin', 'tailscale')) ? 'Stopped' : 'NotInstalled',
+        peers: [],
+        error: fs.existsSync(path.join(DATA_DIR, 'bin', 'tailscale'))
+          ? undefined
+          : '宿主机尚未安装 Tailscale，可点击「一键下载安装 Tailscale」或使用下方 sing-box 原生端点',
+      });
     }
     if (pathname.startsWith('/api/tailscale/') && method === 'POST') {
       return sendJson(res, 200, { installed: false, running: false, backendState: 'NotInstalled', peers: [], error: '请在宿主机安装 tailscale CLI' });

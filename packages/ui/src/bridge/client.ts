@@ -255,6 +255,7 @@ function createHttpDaemonBridge(baseUrl = ''): PlatformBridge {
     tailscaleToggle: (up, authKey) => api('/api/tailscale/toggle', 'POST', { up, authKey }),
     tailscaleSetExitNode: (exitNodeIp) => api('/api/tailscale/exit-node', 'POST', { exitNodeIp }),
     tailscaleSetAcceptRoutes: (accept) => api('/api/tailscale/accept-routes', 'POST', { accept }),
+    installTailscale: () => api('/api/tailscale/install', 'POST'),
   };
 }
 
@@ -1614,10 +1615,77 @@ function createLocalCoreBridge(): PlatformBridge {
     toggleMitm: async () => ({ enabled: false, running: false, port: 17899, caGenerated: false, totalIntercepted: 0, totalRewritten: 0, recentHits: [] }),
     generateMitmCa: async () => ({ enabled: false, running: false, port: 17899, caGenerated: false, totalIntercepted: 0, totalRewritten: 0, recentHits: [] }),
     exportMitmCaPem: async () => '',
-    getTailscaleStatus: async () => ({ installed: false, running: false, backendState: 'NotInstalled', peers: [], error: '本机 Tailscale CLI 控制仅支持桌面端/Linux，移动端可使用下方 sing-box 原生 Tailscale 端点' }),
+    getTailscaleStatus: async () => ({
+      installed: false,
+      running: false,
+      backendState: 'NotInstalled',
+      peers: [],
+      error: '本机尚未安装 Tailscale，可点击一键下载安装，或直接使用下方免客户端 sing-box 原生 Tailscale 端点',
+    }),
     tailscaleToggle: async () => ({ installed: false, running: false, backendState: 'NotInstalled', peers: [] }),
     tailscaleSetExitNode: async () => ({ installed: false, running: false, backendState: 'NotInstalled', peers: [] }),
     tailscaleSetAcceptRoutes: async () => ({ installed: false, running: false, backendState: 'NotInstalled', peers: [] }),
+    installTailscale: async () => {
+      if (typeof window !== 'undefined' && window.omniAndroidBridge) {
+        try {
+          const resp = await androidAsyncInvoke<{ ok?: boolean; body?: string; error?: string }>(
+            'httpFetchAsync',
+            {
+              url: 'https://pkgs.tailscale.com/stable/?mode=json',
+              connectTimeoutMs: 12000,
+              useLocalProxy: state.status.connected,
+              proxyPort: state.settings.mixedPort || 7890,
+            },
+            15000,
+          );
+          if (!resp.ok || !resp.body) {
+            throw new Error(resp.error || '无法连接 pkgs.tailscale.com');
+          }
+          const meta = JSON.parse(resp.body) as { APKs?: { universal?: string }; APKsVersion?: string; Version?: string };
+          const apkName = meta.APKs?.universal || '';
+          if (!apkName) throw new Error('未在官方清单中找到 Android APK');
+          const downloadUrl = `https://pkgs.tailscale.com/stable/${apkName}`;
+          const dl = JSON.parse(
+            window.omniAndroidBridge.invoke(
+              'downloadAndInstallApk',
+              JSON.stringify({ url: downloadUrl, fileName: apkName }),
+            ),
+          ) as { ok?: boolean; message?: string; error?: string };
+          if (!dl.ok) throw new Error(dl.error || dl.message || '启动下载失败');
+          return {
+            ok: true,
+            version: meta.APKsVersion || meta.Version,
+            downloadUrl,
+            message: `已开始在应用内下载 Tailscale Android 官方包 (${apkName})，完成后将自动拉起安装`,
+          };
+        } catch (e) {
+          return {
+            ok: false,
+            message: `获取 Tailscale APK 失败：${e instanceof Error ? e.message : String(e)}`,
+          };
+        }
+      }
+      if (isIos) {
+        const storeUrl = 'https://apps.apple.com/app/tailscale/id1470499037';
+        window.webkit?.messageHandlers?.omniIosBridge?.postMessage({
+          method: 'openExternalUrl',
+          payload: { url: storeUrl },
+        });
+        return {
+          ok: true,
+          downloadUrl: storeUrl,
+          message: '已打开 App Store 的 Tailscale 页面（iPhone 也可直接使用下方免客户端 sing-box 原生 Tailscale 端点）',
+        };
+      }
+      if (typeof window !== 'undefined') {
+        window.open('https://tailscale.com/download', '_blank', 'noopener');
+      }
+      return {
+        ok: true,
+        downloadUrl: 'https://tailscale.com/download',
+        message: '已打开 Tailscale 官方下载页',
+      };
+    },
   };
 
   cachedLocalInitialState = structuredClone(state);

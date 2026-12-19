@@ -4,27 +4,36 @@
  * 开启/关闭访问家庭 NAS 子网路由，以及一键添加 sing-box 1.14 原生 Tailscale 节点
  */
 import React, { useEffect, useState } from 'react';
-import { Globe2, Laptop, Network, Power, RefreshCw, Route, Server } from 'lucide-react';
+import { Download, Globe2, Laptop, Network, Power, RefreshCw, Route, Server } from 'lucide-react';
 import type { TailscaleStatus, UnifiedNode } from '@omnivpn/core';
 import { generateId } from '@omnivpn/core';
+import { formatBytes } from '../bridge/client';
 
 interface Props {
+  platform?: string;
+  installProgress?: { percent: number; downloadedBytes: number; totalBytes: number; stage: string } | null;
   onGetStatus: () => Promise<TailscaleStatus>;
   onToggle: (up: boolean, authKey?: string) => Promise<TailscaleStatus>;
   onSetExitNode: (ip: string) => Promise<TailscaleStatus>;
   onSetAcceptRoutes: (accept: boolean) => Promise<TailscaleStatus>;
+  onInstallTailscale?: () => Promise<{ ok: boolean; message: string; version?: string; filePath?: string; downloadUrl?: string }>;
   onAddSingBoxTailscaleNode: (node: UnifiedNode) => Promise<void>;
 }
 
 export const Tailscale: React.FC<Props> = ({
+  platform,
+  installProgress,
   onGetStatus,
   onToggle,
   onSetExitNode,
   onSetAcceptRoutes,
+  onInstallTailscale,
   onAddSingBoxTailscaleNode,
 }) => {
   const [status, setStatus] = useState<TailscaleStatus | null>(null);
   const [loading, setLoading] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  const [installMsg, setInstallMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [authKey, setAuthKey] = useState('');
   const [acceptRoutes, setAcceptRoutes] = useState(true);
   const [sbAuthKey, setSbAuthKey] = useState('');
@@ -71,6 +80,23 @@ export const Tailscale: React.FC<Props> = ({
       setStatus(await onSetAcceptRoutes(next));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleInstallTailscale = async () => {
+    if (!onInstallTailscale) return;
+    setInstalling(true);
+    setInstallMsg(null);
+    try {
+      const res = await onInstallTailscale();
+      setInstallMsg({ ok: res.ok, text: res.message });
+      if (res.ok && platform === 'linux') {
+        await refresh();
+      }
+    } catch (e) {
+      setInstallMsg({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setInstalling(false);
     }
   };
 
@@ -156,7 +182,83 @@ export const Tailscale: React.FC<Props> = ({
           </div>
         </div>
 
-        {status?.error && (
+        {status?.installed === false && (
+          <div className="bg-amber-500/10 border border-amber-500/35 rounded-xl p-3.5 space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5 min-w-0">
+                <div className="font-semibold text-amber-300">
+                  {status.error || '本机尚未安装 Tailscale CLI'}
+                </div>
+                <div className="text-[11px] text-amber-100/80">
+                  {platform === 'ios'
+                    ? 'iPhone 可点击右侧前往 App Store 安装，或直接使用下方「sing-box 原生 Tailscale 端点」（免切换系统 VPN）'
+                    : platform === 'android'
+                      ? '支持应用内直接下载官方 Tailscale Android 安装包，或使用下方「sing-box 原生端点」免装客户端'
+                      : '点击右侧按钮直接从官方源下载对应系统安装包并自动拉起安装向导，装完点「刷新状态」即可接管'}
+                </div>
+              </div>
+              {onInstallTailscale && (
+                <button
+                  disabled={installing}
+                  onClick={handleInstallTailscale}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-slate-950 font-semibold shrink-0 transition"
+                >
+                  <Download className={`w-3.5 h-3.5 ${installing ? 'animate-bounce' : ''}`} />
+                  {installing
+                    ? installProgress && installProgress.percent > 0
+                      ? `下载中 ${installProgress.percent}%`
+                      : '正在下载安装...'
+                    : platform === 'ios'
+                      ? '前往 App Store 安装'
+                      : '一键下载安装 Tailscale'}
+                </button>
+              )}
+            </div>
+
+            {installing && installProgress && (
+              <div className="space-y-1 bg-slate-950/70 border border-amber-500/25 rounded-lg p-2.5 text-[11px]">
+                <div className="flex items-center justify-between gap-2 text-cyan-300">
+                  <span className="truncate">{installProgress.stage}</span>
+                  <span className="shrink-0 font-mono">
+                    {installProgress.percent > 0 ? `${installProgress.percent}% · ` : ''}
+                    {formatBytes(installProgress.downloadedBytes)}
+                    {installProgress.totalBytes > 0 ? ` / ${formatBytes(installProgress.totalBytes)}` : ''}
+                  </span>
+                </div>
+                <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full bg-gradient-to-r from-amber-400 to-cyan-400 transition-all ${
+                      installProgress.percent === 0 ? 'w-1/3 animate-pulse' : ''
+                    }`}
+                    style={installProgress.percent === 0 ? undefined : { width: `${installProgress.percent}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {installMsg && (
+              <div
+                className={`flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 border text-[11px] ${
+                  installMsg.ok
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                    : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                }`}
+              >
+                <span>{installMsg.text}</span>
+                {installMsg.ok && (
+                  <button
+                    onClick={refresh}
+                    className="px-2.5 py-1 rounded-md bg-emerald-500 text-slate-950 font-semibold shrink-0"
+                  >
+                    安装好了，刷新状态
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {status?.installed !== false && status?.error && (
           <div className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3.5 py-2.5">
             {status.error}
           </div>

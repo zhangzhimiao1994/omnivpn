@@ -91,6 +91,12 @@ export const App: React.FC = () => {
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [tsInstallProgress, setTsInstallProgress] = useState<{
+    percent: number;
+    downloadedBytes: number;
+    totalBytes: number;
+    stage: string;
+  } | null>(null);
   const [autoProbingIds, setAutoProbingIds] = useState<string[]>([]);
 
   const pushNotification = (
@@ -270,6 +276,12 @@ export const App: React.FC = () => {
       setUpdateProgress(p);
       if (p.percent >= 100) setInstallingUpdate(false);
     });
+    const unsubTsProgress = bridge.onTailscaleInstallProgress?.((p) => {
+      setTsInstallProgress(p);
+      if (p.percent >= 100) {
+        setTimeout(() => setTsInstallProgress(null), 1500);
+      }
+    });
     const onUpdateErr = (evt: Event) => {
       const detail = (evt as CustomEvent<{ message?: string; cancelled?: boolean }>).detail;
       setInstallingUpdate(false);
@@ -369,6 +381,7 @@ export const App: React.FC = () => {
       window.removeEventListener('omni-incoming-import', onIncomingImport);
       window.removeEventListener('omni-update-error', onUpdateErr);
       unsubProgress?.();
+      unsubTsProgress?.();
       unsubLog?.();
       unsubStatus?.();
     };
@@ -723,10 +736,21 @@ export const App: React.FC = () => {
 
         {tab === 'tailscale' && (
           <Tailscale
+            platform={state.status.platform}
+            installProgress={tsInstallProgress}
             onGetStatus={() => bridge.getTailscaleStatus()}
             onToggle={(up, key) => bridge.tailscaleToggle(up, key)}
             onSetExitNode={(ip) => bridge.tailscaleSetExitNode(ip)}
             onSetAcceptRoutes={(acc) => bridge.tailscaleSetAcceptRoutes(acc)}
+            onInstallTailscale={
+              bridge.installTailscale
+                ? async () => {
+                    const res = await bridge.installTailscale!();
+                    showToast(res.message);
+                    return res;
+                  }
+                : undefined
+            }
             onAddSingBoxTailscaleNode={async (node) => {
               await bridge.upsertNode(node);
               await refreshState();

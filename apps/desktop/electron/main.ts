@@ -56,6 +56,8 @@ import { DesktopStore, detectDesktopPlatform } from './store.js';
 import { setSystemProxy } from './sysproxy.js';
 import {
   getTailscaleStatus,
+  installTailscale,
+  registerTailscaleBinDir,
   tailscaleSetAcceptRoutes,
   tailscaleSetExitNode,
   tailscaleToggle,
@@ -1051,11 +1053,21 @@ function registerIpc(): void {
   ipcMain.handle('omni:generateMitmCa', () => mitmEngine.generateCa());
   ipcMain.handle('omni:exportMitmCaPem', () => mitmEngine.exportCaPem());
 
-  // Tailscale 异地组网 CLI 控制
+  // Tailscale 异地组网 CLI 控制与一键集成下载安装
+  registerTailscaleBinDir(path.join(app.getPath('userData'), 'bin'));
   ipcMain.handle('omni:getTailscaleStatus', () => getTailscaleStatus());
   ipcMain.handle('omni:tailscaleToggle', (_e, up: boolean, authKey?: string) => tailscaleToggle(up, authKey));
   ipcMain.handle('omni:tailscaleSetExitNode', (_e, ip: string) => tailscaleSetExitNode(ip));
   ipcMain.handle('omni:tailscaleSetAcceptRoutes', (_e, accept: boolean) => tailscaleSetAcceptRoutes(accept));
+  ipcMain.handle('omni:installTailscale', () =>
+    installTailscale({
+      downloadDir: path.join(app.getPath('userData'), 'downloads'),
+      binDir: path.join(app.getPath('userData'), 'bin'),
+      onProgress: (p) => {
+        mainWindow?.webContents.send('omni:tailscale-install-progress', p);
+      },
+    }),
+  );
 
   // 订阅定时自动刷新（每 10 分钟检查一次到期订阅）
   setInterval(async () => {
