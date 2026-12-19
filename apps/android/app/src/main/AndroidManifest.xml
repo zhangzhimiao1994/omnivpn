@@ -99,7 +99,7 @@
         <service
             android:name=".vpn.OmniTileService"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher"
+            android:icon="@drawable/ic_stat_omnivpn"
             android:label="OmniVPN"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>

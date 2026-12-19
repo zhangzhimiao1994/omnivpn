@@ -15,7 +15,6 @@ import {
   Network,
   Server,
   Settings as SettingsIcon,
-  ShieldCheck,
   Split,
   Wifi,
   X,
@@ -421,9 +420,11 @@ export const App: React.FC = () => {
         <div className="space-y-6">
           <div className="flex items-center justify-between gap-2 px-1.5">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 shrink-0 rounded-xl bg-gradient-to-br from-cyan-400 to-emerald-400 flex items-center justify-center text-slate-950 font-black shadow-lg shadow-cyan-500/20">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
+              <img
+                src="./favicon.png"
+                alt="OmniVPN"
+                className="w-9 h-9 shrink-0 rounded-xl shadow-lg shadow-violet-500/25 object-cover"
+              />
               <div className="min-w-0">
                 <div className="font-bold text-sm tracking-wide">OmniVPN</div>
                 <div className="text-[10px] text-slate-400 whitespace-nowrap">多内核 · 自托管 · 多端同步</div>
@@ -483,9 +484,11 @@ export const App: React.FC = () => {
       {/* 移动端顶部紧凑标题栏（含通知中心入口） */}
       <header className="md:hidden sticky top-0 z-30 flex items-center justify-between px-4 py-2.5 bg-slate-950/90 backdrop-blur-md border-b border-slate-800/80">
         <div className="flex items-center gap-2">
-          <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-cyan-400 to-emerald-400 flex items-center justify-center text-slate-950">
-            <ShieldCheck className="w-4 h-4" />
-          </div>
+          <img
+            src="./favicon.png"
+            alt="OmniVPN"
+            className="w-7 h-7 shrink-0 rounded-lg shadow-md shadow-violet-500/25 object-cover"
+          />
           <span className="font-bold text-sm">OmniVPN</span>
           <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${state.status.connected ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}>
             {state.status.connected ? '已连接' : '未连接'}

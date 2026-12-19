@@ -109,6 +109,75 @@ function decodePng(buf) {
   return { width, height, rgba };
 }
 
+/** 高质量区域平均缩放 + 自适应图标安全区前景渲染（108dp 画布，中间 72dp 安全区缩放母版，四周无缝填充深紫罗兰底色） */
+function renderAdaptiveForeground(master, size) {
+  const raw = Buffer.alloc((size * 4 + 1) * size);
+  // 取母版左上角边缘像素作为无缝延伸底色
+  const bgR = master.rgba[0];
+  const bgG = master.rgba[1];
+  const bgB = master.rgba[2];
+  // 留出 14% 四周边距，确保圆形/超椭圆/圆角矩形遮罩下水晶纸飞机完整居中不被裁切
+  const pad = Math.round(size * 0.14);
+  const innerSize = Math.max(1, size - pad * 2);
+  const scaleX = master.width / innerSize;
+  const scaleY = master.height / innerSize;
+
+  for (let y = 0; y < size; y++) {
+    const rowStart = y * (size * 4 + 1);
+    raw[rowStart] = 0;
+    const iy = y - pad;
+    for (let x = 0; x < size; x++) {
+      const idx = rowStart + 1 + x * 4;
+      const ix = x - pad;
+      if (ix < 0 || ix >= innerSize || iy < 0 || iy >= innerSize) {
+        raw[idx] = bgR;
+        raw[idx + 1] = bgG;
+        raw[idx + 2] = bgB;
+        raw[idx + 3] = 255;
+        continue;
+      }
+      const x0 = Math.floor(ix * scaleX);
+      const x1 = Math.min(master.width, Math.max(x0 + 1, Math.ceil((ix + 1) * scaleX)));
+      const y0 = Math.floor(iy * scaleY);
+      const y1 = Math.min(master.height, Math.max(y0 + 1, Math.ceil((iy + 1) * scaleY)));
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let count = 0;
+      for (let sy = y0; sy < y1; sy++) {
+        const sRow = sy * master.width * 4;
+        for (let sx = x0; sx < x1; sx++) {
+          const si = sRow + sx * 4;
+          sr += master.rgba[si];
+          sg += master.rgba[si + 1];
+          sb += master.rgba[si + 2];
+          count++;
+        }
+      }
+      raw[idx] = Math.round(sr / count);
+      raw[idx + 1] = Math.round(sg / count);
+      raw[idx + 2] = Math.round(sb / count);
+      raw[idx + 3] = 255;
+    }
+  }
+
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0);
+  ihdr.writeUInt32BE(size, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    makePngChunk('IHDR', ihdr),
+    makePngChunk('IDAT', zlib.deflateSync(raw, { level: 9 })),
+    makePngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
 /** 高质量区域平均缩放 + 平滑抗锯齿圆角/圆形遮罩 */
 function renderFromMaster(master, size, roundShape = false, opaqueSquare = false) {
   const raw = Buffer.alloc((size * 4 + 1) * size);
@@ -237,18 +306,45 @@ const ico = buildIcoFromPngs([
 ]);
 writeOut('apps/desktop/build/icon.ico', ico);
 
-// 2. Android 全套 mipmap 图标（方形与圆形）
+// 2. Android 全套 mipmap 图标（传统方形/圆形 + Android 8+ Adaptive Icon + 状态栏/快捷磁贴纯白纸飞机矢量图）
 const androidSizes = [
-  ['mipmap-mdpi', 48],
-  ['mipmap-hdpi', 72],
-  ['mipmap-xhdpi', 96],
-  ['mipmap-xxhdpi', 144],
-  ['mipmap-xxxhdpi', 192],
+  ['mipmap-mdpi', 48, 108],
+  ['mipmap-hdpi', 72, 162],
+  ['mipmap-xhdpi', 96, 216],
+  ['mipmap-xxhdpi', 144, 324],
+  ['mipmap-xxxhdpi', 192, 432],
 ];
-for (const [folder, sz] of androidSizes) {
+for (const [folder, sz, fgSz] of androidSizes) {
   writeOut(`apps/android/app/src/main/res/${folder}/ic_launcher.png`, renderFromMaster(masterImg, sz, false, false));
   writeOut(`apps/android/app/src/main/res/${folder}/ic_launcher_round.png`, renderFromMaster(masterImg, sz, true, false));
+  writeOut(`apps/android/app/src/main/res/${folder}/ic_launcher_foreground.png`, renderAdaptiveForeground(masterImg, fgSz));
 }
+
+const bgHex = `#${masterImg.rgba[0].toString(16).padStart(2, '0')}${masterImg.rgba[1].toString(16).padStart(2, '0')}${masterImg.rgba[2].toString(16).padStart(2, '0')}`.toUpperCase();
+writeOut(
+  'apps/android/app/src/main/res/drawable/ic_launcher_background.xml',
+  Buffer.from(
+    `<?xml version="1.0" encoding="utf-8"?>\n<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">\n    <solid android:color="${bgHex}" />\n</shape>\n`,
+    'utf8',
+  ),
+);
+const adaptiveXml = `<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n    <background android:drawable="@drawable/ic_launcher_background" />\n    <foreground android:drawable="@mipmap/ic_launcher_foreground" />\n</adaptive-icon>\n`;
+writeOut('apps/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml', Buffer.from(adaptiveXml, 'utf8'));
+writeOut('apps/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml', Buffer.from(adaptiveXml, 'utf8'));
+
+// 纯白透明折纸飞机单色矢量图（专供 Android 状态栏通知小图标 & 控制中心快捷开关磁贴）
+const statVectorXml = `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M21.4,3.1c-0.4,-0.3 -1.0,-0.3 -1.5,-0.1L2.7,10.6c-0.6,0.3 -0.9,0.9 -0.8,1.5c0.1,0.6 0.6,1.1 1.2,1.2l5.2,1.1l1.8,5.5c0.2,0.6 0.7,1.0 1.3,1.0c0.1,0 0.2,0 0.3,0c0.5,-0.1 0.9,-0.4 1.1,-0.9l2.0,-3.9l3.7,2.4c0.3,0.2 0.7,0.3 1.1,0.2c0.6,-0.1 1.0,-0.6 1.1,-1.2l1.4,-13.0C22.1,3.9 21.8,3.4 21.4,3.1zM10.1,13.5l8.3,-7.2l-6.4,8.6l-0.7,3.3l-1.2,-3.9V13.5z" />
+</vector>
+`;
+writeOut('apps/android/app/src/main/res/drawable/ic_stat_omnivpn.xml', Buffer.from(statVectorXml, 'utf8'));
 
 // 3. Web UI & 官网 Favicon / iOS Asset Catalog (直接原样输出无 Alpha 1024 RGB 母版) / HarmonyOS
 const favicon128 = renderFromMaster(masterImg, 128, false, false);

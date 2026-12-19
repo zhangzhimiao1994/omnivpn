@@ -189,35 +189,27 @@ export const UnlockPosterModal: React.FC<Props> = ({ node, onClose, onProbeUnloc
           '"PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
         const fontMono = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 
-        // 2. 品牌顶栏：盾牌 Logo + 标题 + 脱敏徽章
-        const logoGrad = ctx.createLinearGradient(56, 56, 120, 120);
-        logoGrad.addColorStop(0, '#22d3ee');
-        logoGrad.addColorStop(1, '#34d399');
-        drawRoundRect(ctx, 56, 54, 64, 64, 16);
-        ctx.fillStyle = logoGrad;
-        ctx.fill();
-
-        // 盾牌图形
-        ctx.beginPath();
-        ctx.moveTo(88, 66);
-        ctx.lineTo(106, 73);
-        ctx.lineTo(106, 89);
-        ctx.bezierCurveTo(106, 100, 98, 107, 88, 111);
-        ctx.bezierCurveTo(78, 107, 70, 100, 70, 89);
-        ctx.lineTo(70, 73);
-        ctx.closePath();
-        ctx.fillStyle = 'rgba(2, 6, 23, 0.92)';
-        ctx.fill();
-
-        ctx.beginPath();
-        ctx.moveTo(81, 88);
-        ctx.lineTo(86, 94);
-        ctx.lineTo(96, 81);
-        ctx.strokeStyle = '#34d399';
-        ctx.lineWidth = 4;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.stroke();
+        // 2. 品牌顶栏：新版深紫罗兰水晶折纸 Logo + 标题 + 脱敏徽章
+        let drewBrandIcon = false;
+        try {
+          const brandImg = await loadImage('./favicon.png');
+          ctx.save();
+          drawRoundRect(ctx, 56, 54, 64, 64, 16);
+          ctx.clip();
+          ctx.drawImage(brandImg, 56, 54, 64, 64);
+          ctx.restore();
+          drewBrandIcon = true;
+        } catch {
+          // 离线/异常时回退矢量绘制
+        }
+        if (!drewBrandIcon) {
+          const logoGrad = ctx.createLinearGradient(56, 56, 120, 120);
+          logoGrad.addColorStop(0, '#a855f7');
+          logoGrad.addColorStop(1, '#ec4899');
+          drawRoundRect(ctx, 56, 54, 64, 64, 16);
+          ctx.fillStyle = logoGrad;
+          ctx.fill();
+        }
 
         ctx.fillStyle = '#f8fafc';
         ctx.font = `800 32px ${fontSans}`;
